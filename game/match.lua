@@ -1366,16 +1366,41 @@ function M:longBallTo(p, q)
   return ok
 end
 
--- Exact ballistic lob shot: arcs over an advancing keeper and drops under the crossbar (GOAL_H)
+-- Realistic chip shot: delicate lofted finesse effective inside/near the box vs an advancing GK.
+-- Has real range limits, attribute/pressure accuracy variance, and cannot score effortlessly from anywhere!
 function M:lobShot(p, targetY)
   self.lastShotMode, self.lastShotBy, self.lastShotSeq = "chip", p, (self.lastShotSeq or 0) + 1
+  local atk = self:atkDir(p.team)
   local gx = self:oppGoalX(p.team)
-  local ty = targetY or (H/2 + (rand() - 0.5) * (GOAL_HALF * 1.1))
+  local ty = targetY or (H/2 + (rand() - 0.5) * (GOAL_HALF * 1.15))
   local dx, dy, d = norm(gx - p.x, ty - p.y)
-  local distFly = math.max(40, d - 8)
-  local T = clamp(distFly / 195, 0.56, 0.90)
+
+  -- Realistic chip reach cap (~210-245px max): chipping from midfield or 40 yards falls well short!
+  local maxChipDist = 205 + clamp(p.sht or 3, 1, 5.5) * 7.5
+  local overRange = math.max(0, d - maxChipDist)
+  local distFly = clamp(d - 8, 42, maxChipDist)
+
+  -- Apply real player shooting/composure/pressure variance when not explicitly target-locked by a test
+  if not targetY then
+    local inBox = ((atk > 0 and p.x > W - PEN_W) or (atk < 0 and p.x < PEN_W))
+      and math.abs(p.y - H/2) <= PEN_HALF
+    local _, nearD = self:nearestEnemy(p)
+    local pressured = (nearD and nearD < 34) or false
+    local aimX, aimY = norm(gx - p.x, H/2 - p.y)
+    local balance = clamp((p.dirx or atk) * aimX + (p.diry or 0) * aimY, 0, 1)
+    local _, attrErr = Attr.shotProfile(p, inBox, d, math.abs(p.y - H/2), pressured, balance, false)
+    -- Defenders & pressured players have noticeably higher chip error
+    local roleErr = (p.role == "DEF" and 1.65 or (p.role == "MID" and 1.12 or 0.92))
+    local distErr = 1 + clamp((d - 140) / 140, 0, 1.4) * 0.95
+    local ang = atan2(dy, dx) + (rand() - 0.5) * attrErr * 1.45 * roleErr * distErr
+    dx, dy = math.cos(ang), math.sin(ang)
+  end
+
+  local T = clamp(distFly / 195, 0.56, 0.92)
   local speed = (distFly / T) * (1 + 0.072 * T) * M.BALANCE.loftPass
-  local zGoal = 10 + rand() * 5
+  -- Slight vertical variance (too much loft under pressure/range floats over the crossbar!)
+  local zGoal = targetY and (11 + rand() * 4)
+    or (12 + rand() * 14 + (overRange > 0 and 10 or 0) + (p.role == "DEF" and 9 or 0))
   local vz = (zGoal + 0.5 * 560 * T * T) / T
   return self:startKick(p, dx, dy, speed, vz, "lob", false)
 end
@@ -2405,6 +2430,20 @@ function M:aiKeeper(p, dt)
 
   local speed = len(b.vx, b.vy)
   local toward = (own == 0 and b.vx < -40) or (own == W and b.vx > 40)
+  -- Track high chips/lobs heading toward goal: backpedal immediately to the goal line to catch/tip!
+  if toward and speed > 95 and not b.owner and (b.z or 0) > 18 then
+    local lineX = own + atk * 10
+    local tLob = (lineX - b.x) / b.vx
+    if tLob > 0.06 and tLob < 1.20 then
+      local predLobY = b.y + b.vy * tLob
+      if math.abs(predLobY - H/2) <= GOAL_HALF + 14 then
+        gxl = lineX
+        ty = clamp(predLobY, H/2 - GOAL_HALF + 6, H/2 + GOAL_HALF - 6)
+        local dx, dy = norm(gxl - p.x, ty - p.y)
+        return dx, dy, true
+      end
+    end
+  end
   if toward and speed > 130 and not b.owner then
     p.reactT = (p.reactT or 0) + dt
     local t = (gxl - b.x) / b.vx
@@ -2509,29 +2548,72 @@ function M:ai(p, dt)
     end
   end
 
-  -- ON THE BALL (Balanced AI shooting, crossing, passing & attention dribbling)
+  -- ON THE BALL (4-way varied AI attacking: Cross+Header, Long-Range, Dribble, Pass-Pass)
   if b.owner == p then
+    -- Rotate team attacking plan naturally every 6-10s so AI never spams one scoring pattern
+    self.aiAttackPlan = self.aiAttackPlan or { "pass_combo", "cross_header" }
+    self.aiPlanTimer  = self.aiPlanTimer  or { 0, 0 }
+    self.aiPlanTimer[p.team] = (self.aiPlanTimer[p.team] or 0) - dt
+    if self.aiPlanTimer[p.team] <= 0 then
+      local plans = { "cross_header", "long_range", "dribble", "pass_combo" }
+      local prev = self.aiAttackPlan[p.team]
+      local pick = plans[rand(1, #plans)]
+      if pick == prev then pick = plans[(rand(1, #plans - 1) % #plans) + 1] end
+      self.aiAttackPlan[p.team] = pick
+      self.aiPlanTimer[p.team] = 5.5 + rand() * 4.5
+    end
+    local plan = self.aiAttackPlan[p.team]
     local dg = len(gx - p.x, H/2 - p.y)
+    local near, nd = self:nearestEnemy(p)
+
+    -- A. LONG-RANGE SCREAMERS (when plan == "long_range" or skilled MID/FWD has space outside box)
+    if (plan == "long_range" or (p.role == "MID" and rand() < 0.35))
+       and p.role ~= "DEF" and dg >= 185 and dg <= 315 and math.abs(p.y - H/2) < 135
+       and (not nd or nd > 30) and p.aiT <= 0 and rand() < dt * (plan == "long_range" and 2.6 or 0.7) then
+      local mode = (rand() < 0.45) and "curve" or nil
+      self:shootBall(p, 0.72 + rand() * 0.25, true, mode)
+      p.aiAction = "LONG_SHOT"
+      p.aiT = 1.2
+      return 0, 0
+    end
+
     -- 1. Balanced context-aware shooting (distance, angle, pressure, xG, teammate check!)
     local wantShoot, xg = AI.shouldShoot(self, p, dt)
     if wantShoot then
       local ogk = self:get(3 - p.team, 1)
       local gkOffLine = math.abs(ogk.x - gx)
-      if gkOffLine > 36 and dg > 115 and dg < 245 and rand() < 0.45 then
+      if gkOffLine > 52 and dg > 105 and dg < 205 and p.role ~= "DEF" and rand() < 0.28 then
         self:lobShot(p)
       else
-        -- AI independently selects low driven shots close-in vs normal power-based shots!
-        local aiMode = (dg < 185 and rand() < 0.62) and "low" or nil
-        local pwr = (dg < 165) and (0.52 + rand() * 0.30) or (0.62 + rand() * 0.32)
+        local aiMode = (dg < 175 and rand() < 0.50) and "low" or ((dg >= 165 and rand() < 0.35) and "curve" or nil)
+        local pwr = (dg < 165) and (0.52 + rand() * 0.30) or (0.64 + rand() * 0.32)
         self:shootBall(p, pwr, true, aiMode)
       end
       return 0, 0
     end
-    -- Wide in the final third -> genuine low / driven / lofted cross into attacking box spaces!
-    if math.abs(gx - p.x) < 235 and math.abs(p.y - H/2) > 130 and p.aiT <= 0 and rand() < dt * 2.8 then
-      self:crossBall(p)
-      p.aiT = 1.15
+
+    -- B. CROSSES & HEADERS: wide in final third -> lofted aerial cross into box runners!
+    local crossZoneX = (plan == "cross_header") and 295 or 235
+    local crossZoneY = (plan == "cross_header") and 105 or 130
+    if math.abs(gx - p.x) < crossZoneX and math.abs(p.y - H/2) > crossZoneY and p.aiT <= 0
+       and rand() < dt * (plan == "cross_header" and 4.2 or 2.8) then
+      self:crossBall(p, (plan == "cross_header" or rand() < 0.65) and "lofted" or nil)
+      p.aiAction = "CROSS"
+      p.aiT = 1.05
       return 0, 0
+    end
+
+    -- In "cross_header" plan, central players actively switch the ball out to wide wingers!
+    if plan == "cross_header" and math.abs(p.y - H/2) < 95 and math.abs(gx - p.x) < 420 and p.aiT <= 0 and rand() < dt * 2.2 then
+      local wideTarget, bestW = nil, -999
+      for slot = 2, TEAM_SIZE do
+        local q = self:get(p.team, slot)
+        if q and q ~= p and not q.dismissed and math.abs(q.y - H/2) > 115 and math.abs(gx - q.x) < 340 then
+          local sc = math.abs(q.y - H/2) - len(q.x - p.x, q.y - p.y) * 0.25
+          if sc > bestW then bestW, wideTarget = sc, q end
+        end
+      end
+      if wideTarget then self:passTo(p, wideTarget); p.aiT = 0.85; return 0, 0 end
     end
 
     -- 2. Direct Long Ball tactic (or clearing under pressure for Park Bus)
@@ -2540,28 +2622,43 @@ function M:ai(p, dt)
       if q then self:longBallTo(p, q); p.aiT = 1.6; return 0, 0 end
     end
 
-    -- 3. Incisive Through Pass (TacticAI lane-risk & space-behind-line evaluation)
-    if p.aiT <= 0 and p.gain > 0.22 and rand() < dt * tac.throughFreq * 1.5 then
+    -- 3. Incisive Through Pass (boosted in pass_combo!)
+    local thruRate = tac.throughFreq * ((plan == "pass_combo") and 2.2 or 1.5)
+    if p.aiT <= 0 and p.gain > 0.20 and rand() < dt * thruRate then
       local q = self:bestThroughTarget(p) or AI.bestPass(self, p, true, 360)
-      if q then self:throughPassTo(p, q, 0.55); p.aiT = 1.35; return 0, 0 end
+      if q then self:throughPassTo(p, q, 0.55); p.aiAction = "THROUGH"; p.aiT = 1.10; return 0, 0 end
     end
 
-    -- 4. Under immediate pressure -> quick TacticAI release pass or calm backwards retention pass!
-    local near, nd = self:nearestEnemy(p)
-    if near and nd < 38 and p.aiT <= 0 then
+    -- 4. Under immediate pressure -> quick release pass (unless in bold 1v1 dribble plan!)
+    if near and nd < (plan == "dribble" and 24 or 38) and p.aiT <= 0 then
       local q = AI.bestPass(self, p, true, 300) or AI.bestPass(self, p, false, 300) or AI.safeResetPass(self, p)
-      if q then self:passTo(p, q); p.aiT = 0.65; return 0, 0 end
+      if q then self:passTo(p, q); p.aiT = 0.60; return 0, 0 end
     end
 
-    -- 5. Tactical build-up passing (progressive & switch-play; inside 250px drive & shoot!)
-    if dg > 250 and p.aiT <= 0 and rand() < dt * tac.passFreq * 0.85 then
-      local q = AI.bestPass(self, p, false, tac.passFreq > 1.2 and 280 or 380)
-      if q then self:passTo(p, q); p.aiT = (tac.passFreq > 1.2) and 0.85 or 1.40; return 0, 0 end
+    -- C. PASS-PASS COMBINATION PLAY (short quick wall-passes even near the box!)
+    local passDistGate = (plan == "pass_combo") and 140 or ((plan == "dribble") and 340 or 250)
+    local passMult = (plan == "pass_combo") and 2.1 or ((plan == "dribble") and 0.45 or 0.85)
+    if dg > passDistGate and p.aiT <= 0 and rand() < dt * tac.passFreq * passMult then
+      local q = AI.bestPass(self, p, false, (plan == "pass_combo" or tac.passFreq > 1.2) and 250 or 380)
+      if q then
+        self:passTo(p, q)
+        p.aiAction = "PASS_COMBO"
+        p.aiT = (plan == "pass_combo") and 0.52 or ((tac.passFreq > 1.2) and 0.85 or 1.40)
+        return 0, 0
+      end
     end
 
-    -- 6. Attention-weighted open-space dribble gradient (Smit et al. 11v11 policy)
+    -- D. DRIBBLE & CUT-INSIDE (or drive wide when in cross_header plan)
     p.aiAction = "DRIBBLE"
     local ux, uy = AI.dribbleVector(self, p)
+    if plan == "cross_header" and math.abs(gx - p.x) < 360 and math.abs(p.y - H/2) < 130 then
+      local flankY = (p.y < H/2) and -0.55 or 0.55
+      ux, uy = norm(atk * 0.85, flankY)
+    elseif plan == "dribble" and dg < 260 then
+      -- Sharp cut-inside feint toward goal corners
+      local cutY = (p.y > H/2) and -0.45 or 0.45
+      ux, uy = norm(ux * 0.78 + atk * 0.35, uy * 0.65 + cutY * 0.35)
+    end
     return ux, uy, (p.stamina or 1) > 0.25
   end
 
@@ -3525,9 +3622,12 @@ function M:updateBall(dt)
       local handForbidden = (b.handForbiddenTeam == g.team)
         or (b.passFrom and b.passFrom.team == g.team)
         or (b.restartKind == "throw" and b.lastTouch and b.lastTouch.team == g.team)
-      if g.role == "GK" and not b.owner and g.noPickup <= 0 and b.z <= (diving and 44 or 30) and g.state ~= "stun" and g.state ~= "frozen"
+      local slowLob = (b.vz or 0) < 0 and speed < 255
+      local reachZ = diving and 44 or (slowLob and 36 or 30)
+      local reachD = diving and 12 or (slowLob and 12.5 or 7.5)
+      if g.role == "GK" and not b.owner and g.noPickup <= 0 and b.z <= reachZ and g.state ~= "stun" and g.state ~= "frozen"
          and inOwnBox(self, g, b.x, b.y)
-         and dist(g, b) < (diving and 12 or 7.5) then
+         and dist(g, b) < reachD then
         local wasShot = b.lastTouch and b.lastTouch.team ~= g.team and speed > 120
         if wasShot then
           self.stats[g.team].saves = self.stats[g.team].saves + 1

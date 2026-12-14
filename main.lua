@@ -403,8 +403,15 @@ local function skipManagerMatch()
   end
 end
 
+local function cloneTeam(t)
+  if not t then return nil end
+  local c = {}
+  for k, v in pairs(t) do c[k] = v end
+  return c
+end
+
 local function prepareKickoffMatch()
-  if not kickoffUser or not kickoffOpponent or kickoffUser == kickoffOpponent then return false end
+  if not kickoffUser or not kickoffOpponent then return false end
   kickoffMode = true
   openPowerPicker({ a = kickoffUser, b = kickoffOpponent }, true)
   return true
@@ -893,19 +900,14 @@ function love.keypressed(k)
     elseif k == "d" then diffIdx = diffIdx % #Match.DIFF_KEYS + 1
     elseif k == "r" then kickoffDrawIdx = kickoffDrawIdx % #Match.DRAW_RULE_KEYS + 1
     elseif k == "x" then
-      local idx = math.random(#pool)
-      if kickoffStage == "opponent" and pool[idx] == kickoffUser and #pool > 1 then
-        idx = (idx % #pool) + 1
-      end
-      comp.nationSel = idx
+      comp.nationSel = math.random(#pool)
     elseif k == "h" then comp.kickoffHalfIdx = comp.kickoffHalfIdx % #Match.HALF_OPTIONS + 1
     elseif go then
       local picked = pool[comp.nationSel] or pool[1]
       if kickoffStage == "team" then
         kickoffUser, kickoffStage = picked, "opponent"
-        comp.nationSel = (comp.nationSel % #pool) + 1
-      elseif picked ~= kickoffUser then
-        kickoffOpponent = picked
+      else
+        kickoffOpponent = (picked == kickoffUser) and cloneTeam(picked) or picked
         openPowerPicker({ a = kickoffUser, b = kickoffOpponent }, true)
       end
     end

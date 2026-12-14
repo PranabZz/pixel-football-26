@@ -3089,4 +3089,62 @@ do
     allFiles and coverOk and routeOk and cacheOk)
 end
 
+-- Chip shot balance (cannot score from afar; GK on line saves it) + Mirror match kits + 4-way AI attack variety
+do
+  -- 1. Chip shot from midfield (560px out) MUST fall short & never score
+  local mc = Match.new(Teams[1], Teams[2], { humans = 0, half = 30, intro = false })
+  for _, p in ipairs(mc.players) do p.x, p.y = 40, 40 end
+  mc.phase = "play"
+  local st, gk = mc:get(1, 10), mc:get(2, 1)
+  st.x, st.y, st.dirx, st.diry = 520, Match.H / 2, 1, 0
+  gk.x, gk.y = Match.W - 22, Match.H / 2
+  mc.ball.owner, mc.ball.x, mc.ball.y = st, st.x + 8, st.y
+  mc:lobShot(st)
+  for _ = 1, 120 do mc:updatePlayer(st, 1/60, {}); mc:updateBall(1/60) end
+  local farChipStopped = (mc.score[1] == 0 and mc.ball.x < Match.W - 150)
+
+  -- 2. Chip shot from 220px vs GK staying on line -> GK backpedals & catches/blocks!
+  local mc2 = Match.new(Teams[1], Teams[2], { humans = 0, half = 30, intro = false })
+  for _, p in ipairs(mc2.players) do p.x, p.y = 40, 40 end
+  mc2.phase = "play"
+  local st2, gk2 = mc2:get(1, 10), mc2:get(2, 1)
+  st2.x, st2.y, st2.dirx, st2.diry = Match.W - 220, Match.H / 2, 1, 0
+  gk2.x, gk2.y = Match.W - 18, Match.H / 2
+  mc2.ball.owner, mc2.ball.x, mc2.ball.y = st2, st2.x + 8, st2.y
+  mc2:lobShot(st2, Match.H / 2)
+  local gkSaved = false
+  for _ = 1, 100 do
+    mc2:updatePlayer(st2, 1/60, {})
+    mc2:updatePlayer(gk2, 1/60, {})
+    mc2:updateBall(1/60)
+    if mc2.ball.owner == gk2 or mc2.stats[2].saves > 0 then gkSaved = true; break end
+  end
+  local lineGkStopsChip = gkSaved and mc2.score[1] == 0
+
+  -- 3. Mirror match kit contrast
+  local Kits = require("game.kits")
+  local cloneA = {}
+  for k, v in pairs(Teams[1]) do cloneA[k] = v end
+  local kSel = Kits.select(Teams[1], cloneA)
+  local mirrorKitOk = (kSel.home.jersey ~= kSel.away.jersey)
+
+  -- 4. AI 4-way attacking plan rotation & varied actions
+  local ma = Match.new(Teams[1], Teams[2], { humans = 0, half = 45, intro = false })
+  local plansSeen = {}
+  for _ = 1, 1800 do
+    ma:update(1/30, {})
+    if ma.aiAttackPlan then
+      plansSeen[ma.aiAttackPlan[1]] = true
+      plansSeen[ma.aiAttackPlan[2]] = true
+    end
+  end
+  local planCount = 0
+  for _ in pairs(plansSeen) do planCount = planCount + 1 end
+
+  check("gameplay/chip-balance+mirror+ai-variety: far chip short, line GK saves chip, mirror kits & 4 AI plans",
+    farChipStopped and lineGkStopsChip and mirrorKitOk and planCount >= 3,
+    ("farStop=%s gkSave=%s mirror=%s plans=%d"):format(
+      tostring(farChipStopped), tostring(lineGkStopsChip), tostring(mirrorKitOk), planCount))
+end
+
 os.exit(fails == 0 and 0 or 1)
