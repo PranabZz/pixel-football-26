@@ -2857,4 +2857,38 @@ do
     ("zones=%d spawned=%d"):format(zoneCnt, spawned))
 end
 
+-- 2.5D Layered Stadium Architecture, Parallax, Quality Scaling & 7 Distinct Venues
+do
+  local S25 = require("game.stadium25d")
+  local Env = require("game.environment")
+  local archTypes, roofStyles = {}, {}
+  local aCnt, rCnt, allHaveCfg = 0, 0, true
+  for _, sid in ipairs(Env.STADIUM_KEYS) do
+    local c = S25.CONFIGS[sid]
+    if not c or not c.archType or not c.roofStyle or not c.tiers then
+      allHaveCfg = false
+    else
+      if not archTypes[c.archType] then archTypes[c.archType] = true; aCnt = aCnt + 1 end
+      if not roofStyles[c.roofStyle] then roofStyles[c.roofStyle] = true; rCnt = rCnt + 1 end
+    end
+  end
+  -- Quality fallback scaling (high -> medium -> low)
+  S25.setQuality("high"); local qHi = S25.qualityParams()
+  S25.setQuality("medium"); local qMid = S25.qualityParams()
+  S25.setQuality("low"); local qLo = S25.qualityParams()
+  S25.setQuality("high")
+  local qualOk = (qHi.seatStep < qMid.seatStep) and (qMid.seatStep < qLo.seatStep)
+    and (qHi.maxTiers == 3) and (qLo.maxTiers == 1) and (not qLo.drawParallax)
+
+  -- Symmetric bounded 2.5D parallax across left/center/right broadcast camera positions
+  local pxL, _ = S25.parallaxOffset(0, 0, 426, 240)
+  local pxC, _ = S25.parallaxOffset(Match.W / 2 - 213, Match.H / 2 - 120, 426, 240)
+  local pxR, _ = S25.parallaxOffset(Match.W - 426, 0, 426, 240)
+  local parallaxOk = (pxL < -5) and (math.abs(pxC) < 0.5) and (pxR > 5) and (math.abs(pxL + pxR) < 0.5)
+
+  check("stadium/2.5d-architecture: 7 distinct configs, quality scaling & symmetric camera parallax",
+    allHaveCfg and aCnt == 7 and rCnt == 7 and qualOk and parallaxOk,
+    ("arch=%d roofs=%d px=%.1f/%.1f/%.1f"):format(aCnt, rCnt, pxL, pxC, pxR))
+end
+
 os.exit(fails == 0 and 0 or 1)

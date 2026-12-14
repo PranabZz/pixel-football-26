@@ -2239,7 +2239,7 @@ function love.draw()
     love.graphics.scale(zoom, zoom)
     love.graphics.translate(-VW / 2 - math.floor(cam.x) + shakeX, -VH / 2 - math.floor(cam.y) + shakeY)
     local rv = replay.active and replay:view(match) or nil
-    Render.drawWorld(rv or match, actors, match.time)
+    Render.drawWorld(rv or match, actors, match.time, cam.x, cam.y, VW, VH)
     love.graphics.pop()
     -- Draw crisp 16-bit pixel broadcast HUD, 15s intro show, replay overlay & full-time result!
     if not paused then

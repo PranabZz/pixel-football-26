@@ -1,11 +1,18 @@
 -- Drawing of the LIVE parts of a match (players, ball, markers). Call inside the low-res canvas
 -- with the camera already applied. The static stadium lives in game/stadium.lua.
-local Match   = require("game.match")
-local Stadium = require("game.stadium")
-local Env     = require("game.environment")
-local Color   = require("engine.color")
-local Pix     = require("game.pixfont")
-local R = { build = Stadium.build }
+local Match      = require("game.match")
+local Stadium    = require("game.stadium")
+local Stadium25D = require("game.stadium25d")
+local Env        = require("game.environment")
+local Color      = require("engine.color")
+local Pix        = require("game.pixfont")
+local R = {
+  build = function(...)
+    Stadium25D.autoQuality()
+    return Stadium.build(...)
+  end,
+  Stadium25D = Stadium25D,
+}
 local OX, OY = Stadium.OX, Stadium.OY
 
 ---------------------------------------------------------------- entities (4-frame rolling ball)
@@ -557,14 +564,15 @@ function R.drawConfetti(match, dt)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
-function R.drawWorld(match, actors, time)
+function R.drawWorld(match, actors, time, camX, camY, vw, vh)
   local dt = match._lastRenderT and math.max(0, time - match._lastRenderT) or 0
   match._lastRenderT = time
 
   love.graphics.setColor(1, 1, 1, 1)
   love.graphics.draw(match.static, -OX, -OY)
   drawSurfaceFX(match, dt, time)
-  drawStadiumLife(match, time)
+  -- Layer 1 & 2: 2.5D Stadium Architecture (grandstands, tunnels, LEDs, towers, end-stands) & Living Crowd!
+  Stadium25D.drawBackAndCrowd(match, time, camX, camY, vw, vh)
   local venueDef = Env.getVenue(match.venue)
   local highVisBall = Env.getWeather(match.weather).highVisBall
   if venueDef.hasTunnel then
@@ -879,6 +887,8 @@ function R.drawWorld(match, actors, time)
   end
   -- Balls flying OVER the crossbar render in front of the crossbar
   if highBall then drawBall(match.ball, highVisBall) end
+  -- Layer 4: 2.5D Foreground Roof Canopies, Parallax Trusses & Volumetric Floodlights!
+  Stadium25D.drawForeground(match, time, camX, camY, vw, vh)
   -- Home-team goal confetti shower (only in packed stadium!)
   if venueDef.hasConfetti then R.drawConfetti(match, dt) end
   -- Live Rain / Snow weather particles & cold breath
