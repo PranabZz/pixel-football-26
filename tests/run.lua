@@ -3147,4 +3147,46 @@ do
       tostring(farChipStopped), tostring(lineGkStopsChip), tostring(mirrorKitOk), planCount))
 end
 
+-- Refactored math modules: offside.lua, ball_physics.lua & shooting.lua direct invariants
+do
+  local Offside     = require("game.offside")
+  local BallPhysics = require("game.ball_physics")
+  local Shooting    = require("game.shooting")
+
+  -- 1. Offside Law 11 direct checks (both attack directions)
+  local halfX = Match.W * 0.5
+  local offOk = (not Offside.isPlayerOffside({ x = 500 },  1, halfX, 400, 450)) -- own half -> onside
+    and (not Offside.isPlayerOffside({ x = 700 },  1, halfX, 750, 650))         -- behind ball -> onside
+    and (not Offside.isPlayerOffside({ x = 700 },  1, halfX, 600, 700))         -- level with 2nd-last def -> onside
+    and Offside.isPlayerOffside({ x = 720 },       1, halfX, 600, 700)          -- strictly ahead -> offside
+    and Offside.isPlayerOffside({ x = 380 },      -1, halfX, 500, 400)          -- attacking left -> offside
+
+  -- 2. BallPhysics kinematics, Magnus curve, bounce & descent prediction
+  local b = { x = 500, y = 330, z = 25, vx = 200, vy = 0, vz = 0, spin = 3.0 }
+  BallPhysics.applyMagnusCurve(b, 0.1)
+  local magnusOk = (b.vy > 20) and (b.spin < 3.0)
+  local b2 = { x = 500, y = 330, z = 1, vx = 100, vy = 0, vz = -120 }
+  local hard, vol = BallPhysics.stepMotionAndBounce(b2, 0.05, 1.0)
+  local bounceOk = hard and vol >= 0.25 and b2.z == 0 and b2.vz > 50 and b2.vx < 100
+  local tDesc = BallPhysics.predictDescentTime(48, 0, 18)
+  local descOk = (tDesc > 0.25 and tDesc < 0.45) -- sqrt(2*30/560) ~= 0.327s
+
+  -- 3. Shooting trajectory modes
+  local mS = Match.new(Teams[1], Teams[2], { humans = 1, half = 60, intro = false })
+  local st = mS:get(1, 10)
+  st.x, st.y, st.dirx, st.diry = Match.W - 180, Match.H / 2 - 40, 1, 0
+  local ctx = Shooting.evaluateContext(mS, st)
+  local spdFlat, vzFlat   = Shooting.calculateTrajectory(mS, st, ctx, 0.20, "normal", 0)
+  local spdHigh, vzHigh   = Shooting.calculateTrajectory(mS, st, ctx, 0.90, "normal", 0)
+  local spdLow,  vzLow    = Shooting.calculateTrajectory(mS, st, ctx, 0.70, "low", 0)
+  local _, vzCrv, spinCrv = Shooting.calculateTrajectory(mS, st, ctx, 0.70, "curve", 0)
+  local shootOk = (vzFlat == 0) and (vzHigh > 150) and (vzLow == 0) and (spdLow > spdFlat)
+    and (vzCrv > 100) and (math.abs(spinCrv) > 2.5)
+
+  check("math/refactored-modules: offside.lua, ball_physics.lua & shooting.lua invariants",
+    offOk and magnusOk and bounceOk and descOk and shootOk,
+    ("off=%s mag=%s bnc=%s tDesc=%.3f sht=%s"):format(
+      tostring(offOk), tostring(magnusOk), tostring(bounceOk), tDesc, tostring(shootOk)))
+end
+
 os.exit(fails == 0 and 0 or 1)

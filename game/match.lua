@@ -6,9 +6,12 @@ M.BALANCE = { playerSpeed = 0.98, sprintBonus = 0.28, acceleration = 6.6, turnRa
   aiSpeed = 0.99, aiDecision = 1.02, keeperReaction = 2.0, recovery = 1.04,
   groundPass = 1.00, throughPass = 0.99, loftPass = 0.98, shotSpeed = 0.98,
   groundFriction = 1.45, groundLinearDrag = 12, airResistance = 0.14, airLinearDrag = 2 }
-local AI = require("game.ai")
-local Env = require("game.environment")
-local Attr = require("game.attributes")
+local AI          = require("game.ai")
+local Env         = require("game.environment")
+local Attr        = require("game.attributes")
+local Offside     = require("game.offside")
+local BallPhysics = require("game.ball_physics")
+local Shooting    = require("game.shooting")
 local W, H = 1120, 660
 local GOAL_HALF, GOAL_H, GOAL_D = 50, 30, 24
 local PEN_W, PEN_HALF = 148, 132
@@ -1366,108 +1369,18 @@ function M:longBallTo(p, q)
   return ok
 end
 
--- Realistic chip shot: delicate lofted finesse effective inside/near the box vs an advancing GK.
--- Has real range limits, attribute/pressure accuracy variance, and cannot score effortlessly from anywhere!
+-- Realistic chip shot (delegated to game/shooting.lua for readable, documented ballistics)
 function M:lobShot(p, targetY)
-  self.lastShotMode, self.lastShotBy, self.lastShotSeq = "chip", p, (self.lastShotSeq or 0) + 1
-  local atk = self:atkDir(p.team)
-  local gx = self:oppGoalX(p.team)
-  local ty = targetY or (H/2 + (rand() - 0.5) * (GOAL_HALF * 1.15))
-  local dx, dy, d = norm(gx - p.x, ty - p.y)
-
-  -- Realistic chip reach cap (~210-245px max): chipping from midfield or 40 yards falls well short!
-  local maxChipDist = 205 + clamp(p.sht or 3, 1, 5.5) * 7.5
-  local overRange = math.max(0, d - maxChipDist)
-  local distFly = clamp(d - 8, 42, maxChipDist)
-
-  -- Apply real player shooting/composure/pressure variance when not explicitly target-locked by a test
-  if not targetY then
-    local inBox = ((atk > 0 and p.x > W - PEN_W) or (atk < 0 and p.x < PEN_W))
-      and math.abs(p.y - H/2) <= PEN_HALF
-    local _, nearD = self:nearestEnemy(p)
-    local pressured = (nearD and nearD < 34) or false
-    local aimX, aimY = norm(gx - p.x, H/2 - p.y)
-    local balance = clamp((p.dirx or atk) * aimX + (p.diry or 0) * aimY, 0, 1)
-    local _, attrErr = Attr.shotProfile(p, inBox, d, math.abs(p.y - H/2), pressured, balance, false)
-    -- Defenders & pressured players have noticeably higher chip error
-    local roleErr = (p.role == "DEF" and 1.65 or (p.role == "MID" and 1.12 or 0.92))
-    local distErr = 1 + clamp((d - 140) / 140, 0, 1.4) * 0.95
-    local ang = atan2(dy, dx) + (rand() - 0.5) * attrErr * 1.45 * roleErr * distErr
-    dx, dy = math.cos(ang), math.sin(ang)
-  end
-
-  local T = clamp(distFly / 195, 0.56, 0.92)
-  local speed = (distFly / T) * (1 + 0.072 * T) * M.BALANCE.loftPass
-  -- Slight vertical variance (too much loft under pressure/range floats over the crossbar!)
-  local zGoal = targetY and (11 + rand() * 4)
-    or (12 + rand() * 14 + (overRange > 0 and 10 or 0) + (p.role == "DEF" and 9 or 0))
-  local vz = (zGoal + 0.5 * 560 * T * T) / T
-  return self:startKick(p, dx, dy, speed, vz, "lob", false)
+  return Shooting.executeChipShot(self, p, targetY)
 end
 
+-- Normal, low driven, and curved shots (delegated to game/shooting.lua)
 function M:shootBall(p, power, assist, mode)
-  self.lastShotMode, self.lastShotBy, self.lastShotSeq = mode or "normal", p, (self.lastShotSeq or 0) + 1
-  power = clamp(power or 0.5, 0, 1)
-  local atk = self:atkDir(p.team)
   local gx = self:oppGoalX(p.team)
-  local dGoal = len(gx - p.x, H/2 - p.y)
-  if dGoal > 180 then
+  if len(gx - p.x, H/2 - p.y) > 180 then
     AI.recordPattern(self, 3 - p.team, "longShots", 0.35)
   end
-  local dx, dy = p.dirx, p.diry
-  local isHuman = (self.humans > 0 and p == self.ctrl)
-  local inBox = ((atk > 0 and p.x > W - PEN_W) or (atk < 0 and p.x < PEN_W))
-    and math.abs(p.y - H/2) <= PEN_HALF
-  local _, nearD = self:nearestEnemy(p)
-  local pressured = (nearD and nearD < 34) or false
-  local angleOff = math.abs(p.y - H/2)
-  local aimX, aimY = norm(gx - p.x, H/2 - p.y)
-  local balance = clamp((p.dirx or atk) * aimX + (p.diry or 0) * aimY, 0, 1)
-  local weakFootShot = ((dy or 0) * atk < -0.35)
-  local quality, attrErr, cornerBi, spdMul = Attr.shotProfile(p, inBox, dGoal, angleOff, pressured, balance, weakFootShot)
-  p.lastShotQuality = quality
-  if assist and (p.dirx*atk > 0.15 or self.humans == 0 or p ~= self.ctrl) then
-    local gk = self:get(3 - p.team, 1)
-    local side = (gk.y > H/2) and -1 or 1
-    if math.abs(gk.y - H/2) < 6 then side = (rand() < 0.5) and -1 or 1 end
-    local ty = H/2 + side * (GOAL_HALF - 7) * (0.35 + cornerBi * 0.52)
-    dx, dy = norm(gx - p.x, ty - p.y)
-  end
-  local df = self:diffFor(p.team)
-  local errMul = isHuman and 0.78 or df.shotErr
-  local ang = atan2(dy, dx) + (rand() - 0.5) * attrErr * (0.65 + power * 0.55) * errMul
-  local speed, vz, curveSpin = 0, 0, 0
-  if mode == "low" then
-    -- LOW DRIVEN SHOT: fast, powerful rocket skimming right on the grass!
-    speed = (415 + 225 * power) * spdMul * M.BALANCE.shotSpeed
-    vz = 0
-  elseif mode == "curve" then
-    -- CURVED SHOT: noticeable aerodynamic Magnus sidespin influenced by player shooting, passing & weak foot!
-    speed = (315 + 215 * power) * spdMul * M.BALANCE.shotSpeed
-    vz = 75 + 125 * power
-    local curveSkill = (p.attrs and ((p.attrs.shooting or 65) * 0.5 + (p.attrs.passing or 65) * 0.35 + (p.attrs.composure or 65) * 0.15) or 70) / 100
-    local wfPen = weakFootShot and 0.72 or 1.0
-    local curveDir = (p.y < H / 2) and -1 or 1
-    -- Launch slightly outward so the continuous Magnus curve bends sharply back toward the far post!
-    ang = ang - curveDir * (0.14 + 0.08 * curveSkill)
-    curveSpin = curveDir * (3.2 + 2.4 * curveSkill * wfPen)
-  else
-    -- Normal physics-based shot:
-    -- Low power (<= 0.25) stays flat on the ground (zero lift);
-    -- Medium-to-high power lifts smoothly up to crossbar height (z = 30) and over at full charge!
-    speed = (305 + 235 * power) * spdMul * M.BALANCE.shotSpeed
-    if power <= 0.25 then
-      vz = 0
-    else
-      local lift = (power - 0.25) / 0.75
-      vz = (235 * (lift ^ 0.92)) * (0.90 + balance * 0.10) * (0.95 + rand() * 0.10)
-    end
-  end
-  if pressured then speed = speed * (0.88 + rand() * 0.12) end
-  p.lastShotMode = (mode == "low" or mode == "curve") and mode or "normal"
-  local ok = self:startKick(p, math.cos(ang), math.sin(ang), speed, vz, "kick", false)
-  if ok and p.kick and curveSpin ~= 0 then p.kick.spin = curveSpin end
-  return ok
+  return Shooting.executeShot(self, p, power, assist, mode)
 end
 
 function M:startSlide(p)
@@ -1538,32 +1451,8 @@ local function launch(self, p, k)
   b.releaseBy, b.releaseAge = p, 0
   b.restartKind = nil
   b.handForbiddenTeam = (k.isPass and p.role ~= "GK") and p.team or nil
-  -- Real Offside snapshot on open-play passes (never on throw-ins, corners, or goal kicks!)
-  b.offsidePlayers = nil
-  -- Offside is judged when any teammate deliberately plays the ball (pass or
-  -- shot), using the ball's location at contact rather than the player's feet.
-  -- Set-piece deliveries happen in the setpiece phase and are exempt here.
-  if self.phase == "play" then
-    local atk = self:atkDir(p.team)
-    local offLine = AI.offsideLineX(self, 3 - p.team)
-    local ballX = b.x
-    local flagged = {}
-    local anyFlag = false
-    for slot = 2, TEAM_SIZE do
-      local q = self:get(p.team, slot)
-      if q and q ~= p then
-        local inOppHalf = (atk > 0 and q.x > W * 0.5) or (atk < 0 and q.x < W * 0.5)
-        -- A player level with either the ball or second-last opponent is onside.
-        local aheadBall = (atk > 0 and q.x > ballX + 1) or (atk < 0 and q.x < ballX - 1)
-        local aheadDef  = (atk > 0 and q.x > offLine + 1) or (atk < 0 and q.x < offLine - 1)
-        if inOppHalf and aheadBall and aheadDef then
-          flagged[q] = true
-          anyFlag = true
-        end
-      end
-    end
-    if anyFlag then b.offsidePlayers = flagged end
-  end
+  -- FIFA Law 11 Offside snapshot on open-play kicks (delegated to game/offside.lua)
+  b.offsidePlayers = Offside.snapshotPass(self, p, b.x)
 end
 
 ---------------------------------------------------------------- out-of-play reaction & broadcast pacing state machine
@@ -3172,60 +3061,9 @@ function M:separate()
 end
 
 ---------------------------------------------------------------- ball & 3D goal/net physics
-local GOAL_POSTS = {
-  { 0, H/2 - GOAL_HALF }, { 0, H/2 + GOAL_HALF },
-  { W, H/2 - GOAL_HALF }, { W, H/2 + GOAL_HALF },
-}
-
+-- Cylindrical 3D goalpost & crossbar collisions (delegated to game/ball_physics.lua)
 local function collideGoalFrame(b)
-  local hit = nil
-  if b.z <= GOAL_H + 2 then
-    for _, pt in ipairs(GOAL_POSTS) do
-      local dx, dy = b.x - pt[1], b.y - pt[2]
-      local d = len(dx, dy)
-      if d < POST_R then
-        local nx, ny
-        if d > 1e-4 then nx, ny = dx / d, dy / d
-        else nx, ny = (pt[1] == 0) and 1 or -1, 0 end
-        b.x, b.y = pt[1] + nx * POST_R, pt[2] + ny * POST_R
-        local vn = b.vx * nx + b.vy * ny
-        if vn < 0 then
-          local vt = -b.vx * ny + b.vy * nx
-          local vn2, vt2 = -vn * 0.74, vt * 0.88
-          b.vx = vn2 * nx - vt2 * ny
-          b.vy = vn2 * ny + vt2 * nx
-          if -vn > 80 then b.vz = b.vz * 0.75 + 18 end
-          b.spin = (b.spin or 0) + vt * 0.006
-          hit = "post"
-        end
-      end
-    end
-  end
-  if math.abs(b.y - H/2) <= GOAL_HALF then
-    for _, gx in ipairs{ 0, W } do
-      local dx, dz = b.x - gx, b.z - GOAL_H
-      local d = len(dx, dz)
-      if d < BAR_R then
-        local nx, nz
-        if d > 1e-4 then nx, nz = dx / d, dz / d
-        else nx, nz = (gx == 0) and 1 or -1, 0 end
-        b.x = gx + nx * BAR_R
-        b.z = math.max(0, GOAL_H + nz * BAR_R)
-        local vn = b.vx * nx + b.vz * nz
-        if vn < 0 then
-          local vt = -b.vx * nz + b.vz * nx
-          local vn2, vt2 = -vn * 0.72, vt * 0.86
-          b.vx = vn2 * nx - vt2 * nz
-          b.vz = vn2 * nz + vt2 * nx
-          b.vy = b.vy * 0.92
-          b.spin = (b.spin or 0) + vt * 0.004
-          hit = (nz < -0.35) and "bar-down" or ((nz > 0.35) and "bar-over" or "crossbar")
-        end
-      end
-    end
-  end
-  if hit then b.hitFrame = hit end
-  return hit
+  return BallPhysics.resolveGoalFrameCollision(b, W, H, GOAL_HALF, GOAL_H, POST_R, BAR_R)
 end
 
 local function updateNets(self, dt)
@@ -3453,43 +3291,14 @@ function M:updateBall(dt)
         break
       end
     else
-      local spin = b.spin or 0
-      if math.abs(spin) > 0.02 and b.z > 0 then
-        local sp = len(b.vx, b.vy)
-        if sp > 20 then
-          local perpX, perpY = -b.vy / sp, b.vx / sp
-          b.vx = b.vx + perpX * spin * 95 * sdt
-          b.vy = b.vy + perpY * spin * 95 * sdt
-        end
+      BallPhysics.applyMagnusCurve(b, sdt)
+      local bouncedHard, bounceVol = BallPhysics.stepMotionAndBounce(
+        b, sdt, (self.envPhys and self.envPhys.ballBounce) or 1
+      )
+      if bouncedHard and self.phase == "play" then
+        self:queueAudio("bounce", bounceVol, b)
       end
-      b.spin = spin * math.max(0, 1 - 0.9 * sdt)
-
-      local previousZ = b.z
-      b.x, b.y, b.z = b.x + b.vx * sdt, b.y + b.vy * sdt, b.z + b.vz * sdt
-      b.vz = b.vz - 560 * sdt
-      if b.z <= 0 then
-        b.z = 0
-        if b.vz < -28 then
-          if previousZ > 0 and b.vz < -80 and self.phase == "play" then
-            self:queueAudio("bounce", clamp(-b.vz / 500, 0.25, 0.7), b)
-          end
-          local bMul = (self.envPhys and self.envPhys.ballBounce) or 1
-          b.vz = -b.vz * (0.58 * bMul)
-          b.vx, b.vy = b.vx * 0.94, b.vy * 0.94
-        else
-          b.vz = 0
-        end
-      end
-
-      local sp = len(b.vx, b.vy)
-      if sp > 0 then
-        local dMul = (self.envPhys and self.envPhys.ballDrag) or 1
-        local fr = b.powerShot and 0.025 or ((b.z > 0) and M.BALANCE.airResistance or (M.BALANCE.groundFriction * dMul))
-        local lin = b.powerShot and 2 or ((b.z > 0) and M.BALANCE.airLinearDrag or (M.BALANCE.groundLinearDrag * dMul))
-        local ns = math.max(0, sp - (sp * fr + lin) * sdt)
-        b.vx, b.vy = b.vx * ns / sp, b.vy * ns / sp
-        b.rot = (b.rot or 0) + sp * sdt * 0.16
-      end
+      BallPhysics.applyDrag(b, sdt, M.BALANCE, (self.envPhys and self.envPhys.ballDrag) or 1)
 
       if self.phase == "play" then
         if not b.powerKickGoal then collideGoalFrame(b) end
@@ -4278,9 +4087,16 @@ function M:update(dt, input)
   end
 end
 
--- display minute (match is compressed to 90')
+--- Converts elapsed real-world match seconds into the displayed football minute.
+---
+--- Formula:
+---   displayedMinute = floor((elapsedRealSeconds / (2 * realHalfDurationSeconds)) * 90)
+---
+--- Example: with a 4-minute real half (self.half = 240s), 1 real minute equals 11.25 match minutes,
+--- so halftime occurs cleanly at 45' and full time at 90' (plus stoppage time).
+---
+--- @return number Current displayed match minute (0..120+).
 function M:minute()
-  local m = math.floor(self.clock / (2*self.half) * 90)
-  return m
+  return math.floor(self.clock / (2 * self.half) * 90)
 end
 return M
