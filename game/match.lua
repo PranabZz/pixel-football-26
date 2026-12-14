@@ -3969,6 +3969,9 @@ function M:update(dt, input)
     local so = self.shootout
     local winTeam = (so and so.done and so.winner) or (s1 > s2 and 1 or (s2 > s1 and 2 or 0))
     if winTeam ~= 0 and not self.fastSim then
+      if (self.postCeleT or 0) == 0 and winTeam == 1 then
+        self.confettiSeq = (self.confettiSeq or 0) + 1
+      end
       self.postCeleT = (self.postCeleT or 0) + dt
       -- Continuous victory confetti bursts over the celebrating team!
       if self.postCeleT < 5.0 and math.floor(self.postCeleT * 4) > math.floor((self.postCeleT - dt) * 4) then

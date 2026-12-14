@@ -139,13 +139,58 @@ local function drawSurfaceFX(match, dt, time)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
--- Living stadium animations: bouncing crowd, camera flashes, scrolling LED boards, waving flags!
+-- Stadium-specific visual identities (architecture, stand density, LED palettes, floodlight cones, banners)
+R.STADIUM_IDENTITIES = {
+  euro_arena      = { rows = 3, step = 12, lights = true,  led = { {0.10,0.48,0.92}, {0.96,0.84,0.20} }, banner = {0.14,0.52,0.94} },
+  sa_cauldron     = { rows = 3, step = 11, lights = false, led = { {0.96,0.76,0.14}, {0.14,0.74,0.34} }, banner = {0.98,0.80,0.16} },
+  asia_dome       = { rows = 3, step = 12, lights = true,  led = { {0.88,0.16,0.26}, {0.16,0.78,0.96} }, banner = {0.90,0.18,0.28} },
+  africa_fortress = { rows = 2, step = 13, lights = false, led = { {0.96,0.54,0.12}, {0.16,0.72,0.32} }, banner = {0.96,0.56,0.14} },
+  na_coliseum     = { rows = 3, step = 12, lights = true,  led = { {0.18,0.74,0.98}, {0.92,0.20,0.28} }, banner = {0.20,0.76,0.98} },
+  oceania_park    = { rows = 2, step = 14, lights = false, led = { {0.12,0.76,0.68}, {0.96,0.92,0.30} }, banner = {0.14,0.78,0.70} },
+  global_crown    = { rows = 3, step = 11, lights = true,  led = { {1.00,0.84,0.20}, {0.20,0.82,0.98} }, banner = {1.00,0.84,0.20} },
+}
+
+-- Pure-Lua stadium crowd mood classifier (event-driven, headless-testable)
+function R.stadiumMood(match)
+  if not match then return "normal" end
+  local ph = match.phase
+  if ph == "goal" then
+    return (match.scorer == 1) and "home_goal" or "opp_goal"
+  elseif ph == "over" then
+    local s1, s2 = match.score and match.score[1] or 0, match.score and match.score[2] or 0
+    local so = match.shootout
+    local homeWon = (so and so.done and so.winner == 1) or (s1 > s2)
+    return homeWon and "victory" or "normal"
+  elseif ph == "setpiece" and match.setpiece and match.setpiece.kind == "penalty" then
+    return (match.setpiece.team == 2) and "opp_penalty" or "home_attack"
+  elseif ph == "shootout" and match.shootout and match.shootout.turn == 2 then
+    return "opp_penalty"
+  elseif ph == "out_of_play" and match.outOfPlay then
+    local c = match.outOfPlay.cause
+    if c == "close_miss" or c == "over_bar" or c == "post_out" or c == "shot_wide" then
+      return "close_miss"
+    end
+  end
+  if match.ball then
+    local atkX = match.oppGoalX and match:oppGoalX(1) or Match.W
+    local d = math.abs(atkX - match.ball.x)
+    local homePoss = (match.ball.owner and match.ball.owner.team == 1)
+      or (not match.ball.owner and match.ball.lastTouch and match.ball.lastTouch.team == 1)
+    if homePoss and d < Match.W * 0.34 then return "home_attack" end
+  end
+  return "normal"
+end
+
+-- Living stadium animations: multi-tier individualized crowd, reactions, flags, banners, LEDs & floodlights!
 local function drawStadiumLife(match, time)
   local W, H = Match.W, Match.H
   local venue = match.venue or "packed_stadium"
   local weather = match.weather or "sunny"
-  local excited = (match.phase == "goal") or (match.ball and math.min(match.ball.x, W - match.ball.x) < 175)
-  local windSpd = (weather == "rainy") and 11 or ((weather == "snow") and 8 or 5)
+  local wDef = Env.getWeather(weather)
+  local mood = R.stadiumMood(match)
+  local sid = match.stadiumId or "global_crown"
+  local ident = R.STADIUM_IDENTITIES[sid] or R.STADIUM_IDENTITIES.global_crown
+  local windSpd = (wDef.kind == "rain") and 11 or ((wDef.kind == "snow") and 8 or 5)
 
   -- 1) Animated fluttering corner flags at all 4 corners (all venues!)
   local corners = { {0, 0}, {W, 0}, {W, H}, {0, H} }
@@ -166,51 +211,143 @@ local function drawStadiumLife(match, time)
     end
   end
 
-  -- 3) Packed Stadium: scrolling LED boards, jumping front-row fans, waving flags & camera flashes!
-  if venue == "packed_stadium" then
+  -- 3) Empty stadium: subtle floodlights only, ZERO crowd animations!
+  if venue == "empty_stadium" then
+    if ident.lights then
+      love.graphics.setColor(1, 0.98, 0.86, 0.05)
+      love.graphics.polygon("fill", 40, -64, 160, 40, -20, 40)
+      love.graphics.polygon("fill", W - 40, -64, W + 20, 40, W - 160, 40)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+    return
+  end
+
+  -- 4) Packed Stadium & Community Pitch: Living Multi-Section Crowd + Stadium-Specific Identity!
+  if venue == "packed_stadium" or venue == "community" then
     local c1 = Color.hex(match.teams[1].home.jersey)
     local c2 = Color.hex(match.teams[2].home.jersey)
-    local goalFlash = (match.phase == "goal") and (math.floor(time * 8) % 2 == 0)
-    -- Animated LED shimmer along North & South advertising boards
-    local shift = math.floor(time * (goalFlash and 90 or 32))
-    for bx = -20, W + 10, 34 do
-      local onTopGap = (bx + 34 >= W/2 - 118 and bx <= W/2 + 118)
-      local seg = ((math.floor((bx + shift) / 34)) % 3)
-      local col = goalFlash and { 1.00, 0.88, 0.20, 0.88 }
-        or (seg == 0 and { c1[1], c1[2], c1[3], 0.72 } or (seg == 1 and { 0.12, 0.72, 0.96, 0.72 } or { c2[1], c2[2], c2[3], 0.72 }))
-      love.graphics.setColor(col)
-      love.graphics.rectangle("fill", bx + 2, H + 23, 28, 3)
-      if not onTopGap then love.graphics.rectangle("fill", bx + 2, -26, 28, 3) end
+    local isHomeCelebrate = (mood == "home_goal" or mood == "victory")
+    local isOppGoal = (mood == "opp_goal")
+    local isHostile = (mood == "opp_penalty")
+    local isAttack = (mood == "home_attack")
+    local isMiss = (mood == "close_miss")
+    local goalFlash = isHomeCelebrate and (math.floor(time * 8) % 2 == 0)
+    local rows = (venue == "community") and 1 or ident.rows
+    local step = (venue == "community") and 20 or ident.step
+
+    -- 4a) Stadium-specific LED advertising boards (North & South)
+    if venue == "packed_stadium" then
+      local shift = math.floor(time * (isHomeCelebrate and 96 or (isHostile and 62 or 30)))
+      for bx = -20, W + 10, 34 do
+        local onTopGap = (bx + 34 >= W/2 - 118 and bx <= W/2 + 118)
+        local seg = ((math.floor((bx + shift) / 34)) % 3)
+        local col
+        if goalFlash then
+          col = { 1.00, 0.88, 0.20, 0.92 }
+        elseif isHostile then
+          col = (seg == 0) and { 0.96, 0.22, 0.18, 0.85 } or { 0.98, 0.62, 0.14, 0.72 }
+        elseif isOppGoal then
+          col = { 0.14, 0.18, 0.28, 0.65 }
+        else
+          local lc = ident.led[(seg % #ident.led) + 1]
+          col = (seg == 2) and { c1[1], c1[2], c1[3], 0.78 } or { lc[1], lc[2], lc[3], 0.78 }
+        end
+        love.graphics.setColor(col)
+        love.graphics.rectangle("fill", bx + 2, H + 23, 28, 3)
+        if not onTopGap then love.graphics.rectangle("fill", bx + 2, -26, 28, 3) end
+      end
+
+      -- Supporter terrace banners along upper tier fascia
+      love.graphics.setColor(ident.banner[1], ident.banner[2], ident.banner[3], 0.85)
+      love.graphics.rectangle("fill", 30, -33, 140, 3)
+      love.graphics.rectangle("fill", W - 170, -33, 140, 3)
+      love.graphics.setColor(c1[1], c1[2], c1[3], 0.88)
+      love.graphics.rectangle("fill", 48, H + 30, 160, 3)
+      love.graphics.setColor(c2[1], c2[2], c2[3], 0.88)
+      love.graphics.rectangle("fill", W - 208, H + 30, 160, 3)
     end
 
-    -- Jumping/cheering animated front-row fans & waving club flags along North & South stands
-    local bounceAmp = (match.phase == "goal") and 3.0 or (excited and 1.6 or 0.6)
-    local bounceFreq = (match.phase == "goal") and 14 or (excited and 8 or 3.5)
-    for fx = -60, W + 60, 18 do
-      local isHome = (fx < W / 2)
-      local fanCol = isHome and c1 or c2
-      local hopN = math.floor(math.abs(math.sin(time * bounceFreq + fx * 0.13)) * bounceAmp)
-      local hopS = math.floor(math.abs(math.sin(time * bounceFreq + fx * 0.17 + 1.2)) * bounceAmp)
-      love.graphics.setColor(fanCol)
-      love.graphics.rectangle("fill", fx, -43 - hopN, 3, 3)
-      love.graphics.rectangle("fill", fx + 4, H + 39 - hopS, 3, 3)
-      -- Waving supporter flags every 72px when excited or celebrating a goal!
-      if (fx % 72 == 0) and (excited or match.phase == "intro") then
-        local fw = math.sin(time * 12 + fx) * 3
-        love.graphics.setColor(1, 1, 1, 0.85)
-        love.graphics.line(fx + 1, -43 - hopN, fx + 1, -53 - hopN)
+    -- 4b) Multi-tier individualized spectators (non-synchronized phase per seat + section wave delay!)
+    local neutralCols = { {0.86,0.88,0.92,1}, {0.26,0.34,0.48,1}, {0.92,0.82,0.28,1}, {0.72,0.24,0.28,1} }
+    for r = 0, rows - 1 do
+      local yN = -42 - r * 11
+      local yS = H + 39 + r * 11
+      for fx = -56, W + 56, step do
+        local seed = fx * 0.17 + r * 3.1
+        local secDelay = (fx / W) * 0.65
+        local isHomeSec = (fx < W * 0.65)
+        local fanCol = (r == rows - 1 and (fx % (step * 3) == 0))
+          and neutralCols[(math.floor(math.abs(fx) / step + r) % #neutralCols) + 1]
+          or (isHomeSec and c1 or c2)
+
+        local freq = isHomeCelebrate and (11 + (seed % 5))
+          or (isHostile and (9 + (seed % 4))
+          or (isAttack and (6.5 + (seed % 3))
+          or (2.2 + (seed % 2.4))))
+        local amp = isHomeCelebrate and (isHomeSec and 3.4 or 1.4)
+          or (isOppGoal and (isHomeSec and 0.15 or 2.8)
+          or (isHostile and 2.1
+          or (isAttack and (isHomeSec and 1.9 or 0.7)
+          or (isMiss and 1.2 or 0.55))))
+        local slump = (isOppGoal and isHomeSec) and 2 or 0
+        local hopN = math.floor(math.abs(math.sin((time - secDelay) * freq + seed)) * amp)
+        local hopS = math.floor(math.abs(math.sin((time - secDelay) * freq + seed + 1.3)) * amp)
+
         love.graphics.setColor(fanCol)
-        love.graphics.polygon("fill", fx + 1, -53 - hopN, fx + 9, -51 - hopN + fw, fx + 1, -47 - hopN)
+        love.graphics.rectangle("fill", fx, yN - hopN + slump, 3, 4)
+        love.graphics.rectangle("fill", fx + 4, yS - hopS + slump, 3, 4)
+
+        local armsUp = (isHomeCelebrate and isHomeSec)
+          or (isHostile and isHomeSec and ((math.floor(time * 6 + seed) % 2) == 0))
+          or (isAttack and isHomeSec and ((math.floor(seed * 3) % 3) == 0) and hopN >= 1)
+          or (isMiss and ((math.floor(seed * 5) % 2) == 0))
+          or (mood == "normal" and (math.sin(time * 1.4 + seed * 2.1) > 0.86))
+        if armsUp and not (isOppGoal and isHomeSec) then
+          love.graphics.setColor(0.95, 0.84, 0.72, 0.9)
+          love.graphics.rectangle("fill", fx - 1, yN - hopN - 2, 1, 2)
+          love.graphics.rectangle("fill", fx + 3, yN - hopN - 2, 1, 2)
+          love.graphics.rectangle("fill", fx + 3, yS - hopS - 2, 1, 2)
+          love.graphics.rectangle("fill", fx + 7, yS - hopS - 2, 1, 2)
+        end
+
+        if r == 0 and (fx % 60 == 0) then
+          local waveSpd = isHomeCelebrate and 14 or (isHostile and 12 or (isAttack and 9 or 4.5))
+          local showFlag = isHomeCelebrate or isHostile or isAttack or match.phase == "intro" or (fx % 120 == 0)
+          if showFlag and not (isOppGoal and isHomeSec) then
+            local fw = math.sin(time * waveSpd + fx * 0.1) * (isHomeCelebrate and 3.8 or 2.2)
+            love.graphics.setColor(1, 1, 1, 0.85)
+            love.graphics.line(fx + 1, yN - hopN, fx + 1, yN - hopN - 11)
+            love.graphics.setColor(fanCol)
+            love.graphics.polygon("fill", fx + 1, yN - hopN - 11, fx + 10, yN - hopN - 9 + fw, fx + 1, yN - hopN - 5)
+          end
+        end
       end
     end
 
-    -- Twinkling stadium camera flashes across the stands
-    local nFlashes = (match.phase == "goal" or match.phase == "intro") and 14 or 5
+    -- 4c) End-stand supporters behind BOTH goals (East & West stands)
+    if venue == "packed_stadium" then
+      for fy = 40, H - 40, 18 do
+        local seed = fy * 0.21
+        local hop = math.floor(math.abs(math.sin(time * (isHomeCelebrate and 12 or 3.5) + seed)) * (isHomeCelebrate and 3.0 or 0.7))
+        love.graphics.setColor(c1)
+        love.graphics.rectangle("fill", -52, fy - hop, 3, 4)
+        love.graphics.setColor(c2)
+        love.graphics.rectangle("fill", W + 49, fy - hop, 3, 4)
+      end
+    end
+
+    -- 4d) Stadium floodlight beams & camera flashes
+    if venue == "packed_stadium" and ident.lights then
+      love.graphics.setColor(1, 0.98, 0.88, wDef.kind == "rain" and 0.08 or 0.05)
+      love.graphics.polygon("fill", 24, -68, 210, 90, -30, 90)
+      love.graphics.polygon("fill", W - 24, -68, W + 30, 90, W - 210, 90)
+    end
+    local nFlashes = isHomeCelebrate and 18 or ((isAttack or match.phase == "intro") and 8 or 4)
     for i = 1, nFlashes do
       local phase = (time * 2.6 + i * 1.37) % 1.4
       if phase < 0.14 then
         local fx = ((i * 197 + math.floor(time * 1.8) * 83) % (W + 120)) - 60
-        local fy = (i % 2 == 0) and (-48 - ((i * 29) % 38)) or (H + 44 + ((i * 23) % 38))
+        local fy = (i % 2 == 0) and (-46 - ((i * 29) % 36)) or (H + 42 + ((i * 23) % 36))
         love.graphics.setColor(1, 1, 0.94, 0.95)
         love.graphics.rectangle("fill", fx, fy, 2, 2)
         love.graphics.setColor(1, 1, 0.90, 0.45)
@@ -301,56 +438,95 @@ local function viewOf(p)
   return (dy > 0) and "front" or "back"
 end
 
----------------------------------------------------------------- home-team goal confetti
-local function spawnHomeConfetti(match)
+---------------------------------------------------------------- stadium-wide multi-emitter home-team confetti
+function R.spawnStadiumConfetti(match, big)
+  if not match or not match.teams or not match.teams[1] then return 0 end
   local home = match.teams[1]
   local pal = {
     Color.hex(home.home.jersey),
     Color.hex(home.home.jersey2),
-    { 1, 0.88, 0.16, 1 },
-    { 0.98, 0.98, 1, 1 },
+    { 1.00, 0.88, 0.16, 1 },
+    { 0.98, 0.98, 1.00, 1 },
+    { 0.28, 0.90, 1.00, 1 },
   }
   local list = match._confetti or {}
   local W, H = Match.W, Match.H
-  for i = 1, 150 do
-    local zone = i % 3
-    local x, y, vx, vy
+  local bc = match.broadcast or {}
+  local isMajor = big or (bc.compId == "worldcup" and tostring(bc.stage or ""):upper():find("FINAL") ~= nil)
+    or (match.phase == "over")
+  local count = isMajor and 280 or 168
+  -- 6 distinct stadium emitters: North/South stands, East/West end-stands, full-pitch sky canopy & 4 corners!
+  for i = 1, count do
+    local zone = i % 6
+    local x, y, z, vx, vy, vz
     if zone == 0 then
-      -- North home stand erupting downward onto the pitch
-      x = math.random(20, W - 20)
-      y = math.random(-36, -12)
-      vx = (math.random() - 0.5) * 70
-      vy = 25 + math.random() * 65
+      x = math.random(-30, W + 30)
+      y = math.random(-46, -10)
+      z = 18 + math.random() * 34
+      vx = (math.random() - 0.5) * 85
+      vy = 35 + math.random() * 85
+      vz = 65 + math.random() * 110
     elseif zone == 1 then
-      -- South home stand erupting upward onto the pitch
-      x = math.random(20, W - 20)
-      y = H + math.random(12, 36)
-      vx = (math.random() - 0.5) * 70
-      vy = -(25 + math.random() * 65)
+      x = math.random(-30, W + 30)
+      y = H + math.random(10, 46)
+      z = 18 + math.random() * 34
+      vx = (math.random() - 0.5) * 85
+      vy = -(35 + math.random() * 85)
+      vz = 65 + math.random() * 110
+    elseif zone == 2 then
+      x = math.random(-48, -10)
+      y = math.random(20, H - 20)
+      z = 22 + math.random() * 40
+      vx = 45 + math.random() * 95
+      vy = (math.random() - 0.5) * 80
+      vz = 60 + math.random() * 105
+    elseif zone == 3 then
+      x = W + math.random(10, 48)
+      y = math.random(20, H - 20)
+      z = 22 + math.random() * 40
+      vx = -(45 + math.random() * 95)
+      vy = (math.random() - 0.5) * 80
+      vz = 60 + math.random() * 105
+    elseif zone == 4 then
+      x = math.random(40, W - 40)
+      y = math.random(35, H - 35)
+      z = 60 + math.random() * 75
+      vx = (math.random() - 0.5) * 42
+      vy = (math.random() - 0.5) * 42
+      vz = -(8 + math.random() * 20)
     else
-      -- Celebration burst around the scoring end / stands
-      x = W - math.random(-15, 160)
-      y = H/2 + (math.random() - 0.5) * 210
-      vx = (math.random() - 0.5) * 90
-      vy = (math.random() - 0.5) * 70
+      local corner = (i % 4)
+      x = (corner == 0 or corner == 3) and math.random(8, 70) or math.random(W - 70, W - 8)
+      y = (corner == 0 or corner == 1) and math.random(8, 60) or math.random(H - 60, H - 8)
+      z = 14 + math.random() * 30
+      vx = (x < W / 2 and 1 or -1) * (30 + math.random() * 70)
+      vy = (y < H / 2 and 1 or -1) * (30 + math.random() * 70)
+      vz = 75 + math.random() * 100
     end
+    local szW = 2 + (i % 3)
+    local szH = (i % 2 == 0) and 2 or 3
     list[#list + 1] = {
-      x = x, y = y, z = 12 + math.random() * 28,
-      vx = vx, vy = vy, vz = 55 + math.random() * 115,
+      x = x, y = y, z = z,
+      vx = vx, vy = vy, vz = vz,
+      w = szW, h = szH,
       col = pal[(i % #pal) + 1],
       phase = math.random() * 6.28,
-      freq = 5 + math.random() * 6,
-      life = 2.6 + math.random() * 1.4,
+      freq = 4.5 + math.random() * 6.5,
+      rotSpd = 6 + math.random() * 10,
+      fallTerm = -(24 + math.random() * 22),
+      life = (isMajor and 3.8 or 2.9) + math.random() * 1.5,
       age = 0,
+      zone = zone,
     }
   end
   match._confetti = list
+  return count
 end
 
 function R.drawConfetti(match, dt)
   if (match.confettiSeq or 0) > (match._confettiSeq or 0) then
     match._confettiSeq = match.confettiSeq
-    spawnHomeConfetti(match)
+    R.spawnStadiumConfetti(match, false)
   end
   local list = match._confetti
   if not list or #list == 0 then return end
@@ -362,19 +538,19 @@ function R.drawConfetti(match, dt)
       table.remove(list, i)
     else
       if p.z > 0 then
-        local sway = math.sin(p.age * p.freq + p.phase) * 26
+        local sway = math.sin(p.age * p.freq + p.phase) * 28
         p.x = p.x + (p.vx + sway) * dt
         p.y = p.y + p.vy * dt
-        p.vx = p.vx * math.max(0, 1 - 1.5 * dt)
-        p.vy = p.vy * math.max(0, 1 - 1.5 * dt)
-        p.vz = math.max(-34, p.vz - 125 * dt) -- gentle flutter terminal velocity
+        p.vx = p.vx * math.max(0, 1 - 1.35 * dt)
+        p.vy = p.vy * math.max(0, 1 - 1.35 * dt)
+        p.vz = math.max(p.fallTerm or -34, p.vz - 115 * dt)
         p.z = math.max(0, p.z + p.vz * dt)
       end
-      local alpha = math.min(1, (p.life - p.age) * 1.6)
+      local alpha = math.min(1, (p.life - p.age) * 1.5)
       local c = p.col
       love.graphics.setColor(c[1], c[2], c[3], alpha)
-      local flip = (p.z > 0) and (math.floor(p.age * 10 + p.phase) % 2 == 0)
-      local pw, ph = flip and 3 or 2, flip and 1 or 2
+      local flip = (p.z > 0) and (math.floor(p.age * (p.rotSpd or 10) + p.phase) % 2 == 0)
+      local pw, ph = flip and (p.w or 3) or (p.h or 2), flip and 1 or (p.h or 2)
       love.graphics.rectangle("fill", math.floor(p.x), math.floor(p.y - p.z), pw, ph)
     end
   end

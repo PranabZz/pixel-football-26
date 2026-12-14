@@ -166,12 +166,20 @@ function WC:simFixtureReal(f, isKnockout)
   self:recordMatch(f, hg, ag, m.goalLog, winnerId, pens)
 end
 
-function WC:recordMatch(f, hg, ag, goalLog, winnerId, pens)
+function WC:recordMatch(f, hg, ag, goalLog, winnerId, pens, fpH, fpA)
   if not f or f.played then return false end
   f.played = true
   f.hg, f.ag = hg, ag
-  f.winnerId = winnerId or (hg > ag and f.homeId or (ag > hg and f.awayId or nil))
-  f.pens = pens or false
+  f.fpH, f.fpA = fpH or 0, fpA or 0
+  -- Strictly enforce World Cup Group Stage draw rules: NO fake penalty winner on a group-stage draw!
+  local isGroupMatch = (self.stage == "groups") or (f.day ~= nil)
+  if isGroupMatch and hg == ag then
+    f.winnerId = nil
+    f.pens = false
+  else
+    f.winnerId = winnerId or (hg > ag and f.homeId or (ag > hg and f.awayId or nil))
+    f.pens = (hg == ag) and (pens or false) or false
+  end
 
   for _, tid in ipairs({ f.homeId, f.awayId }) do
     local t = self.byId[tid]
@@ -193,12 +201,32 @@ function WC:recordMatch(f, hg, ag, goalLog, winnerId, pens)
   return true
 end
 
+-- Compute Head-to-Head mini-table among a subset of tied group teams
+local function computeGroupH2H(groupMatches, tiedSet)
+  local h2h = {}
+  for id in pairs(tiedSet) do h2h[id] = { pts = 0, gf = 0, ga = 0, gd = 0 } end
+  for _, f in ipairs(groupMatches) do
+    if f.played and tiedSet[f.homeId] and tiedSet[f.awayId] then
+      local rh, ra = h2h[f.homeId], h2h[f.awayId]
+      rh.gf, rh.ga = rh.gf + f.hg, rh.ga + f.ag
+      ra.gf, ra.ga = ra.gf + f.ag, ra.ga + f.hg
+      if f.hg > f.ag then rh.pts = rh.pts + 3
+      elseif f.ag > f.hg then ra.pts = ra.pts + 3
+      else rh.pts, ra.pts = rh.pts + 1, ra.pts + 1 end
+    end
+  end
+  for _, r in pairs(h2h) do r.gd = r.gf - r.ga end
+  return h2h
+end
+
+-- FIFA World Cup Group Standings & Tie-Breaking:
+-- 1. Points  2. Overall GD  3. Overall GF  4. H2H Points  5. H2H GD  6. H2H GF  7. Fair Play (fewer cards)  8. Deterministic ID
 function WC:groupStandings(gIdx)
   local g = self.groups[gIdx]
   if not g then return {} end
   local rows, map = {}, {}
   for _, id in ipairs(g.teamIds) do
-    local r = { team = self.byId[id], id = id, mp = 0, w = 0, d = 0, l = 0, gf = 0, ga = 0, gd = 0, pts = 0 }
+    local r = { team = self.byId[id], id = id, mp = 0, w = 0, d = 0, l = 0, gf = 0, ga = 0, gd = 0, pts = 0, fp = 0 }
     rows[#rows + 1] = r; map[id] = r
   end
   for _, f in ipairs(g.matches) do
@@ -207,18 +235,43 @@ function WC:groupStandings(gIdx)
       rh.mp, ra.mp = rh.mp + 1, ra.mp + 1
       rh.gf, rh.ga = rh.gf + f.hg, rh.ga + f.ag
       ra.gf, ra.ga = ra.gf + f.ag, ra.ga + f.hg
+      rh.fp, ra.fp = rh.fp + (f.fpH or 0), ra.fp + (f.fpA or 0)
       if f.hg > f.ag then rh.w, rh.pts, ra.l = rh.w + 1, rh.pts + 3, ra.l + 1
       elseif f.ag > f.hg then ra.w, ra.pts, rh.l = ra.w + 1, ra.pts + 3, rh.l + 1
       else rh.d, ra.d, rh.pts, ra.pts = rh.d + 1, ra.d + 1, rh.pts + 1, ra.pts + 1 end
     end
   end
   for _, r in ipairs(rows) do r.gd = r.gf - r.ga end
+  -- Primary sort: Points -> Overall GD -> Overall GF
   table.sort(rows, function(a, b)
     if a.pts ~= b.pts then return a.pts > b.pts end
     if a.gd ~= b.gd then return a.gd > b.gd end
     if a.gf ~= b.gf then return a.gf > b.gf end
     return a.id < b.id
   end)
+  -- Resolve tied blocks (identical pts, gd, gf) via H2H mini-table -> Fair Play -> ID
+  local i = 1
+  while i <= #rows do
+    local j = i
+    while j < #rows and rows[j + 1].pts == rows[i].pts and rows[j + 1].gd == rows[i].gd and rows[j + 1].gf == rows[i].gf do
+      j = j + 1
+    end
+    if j > i then
+      local tiedSet, sub = {}, {}
+      for k = i, j do tiedSet[rows[k].id] = true; sub[#sub + 1] = rows[k] end
+      local h2h = computeGroupH2H(g.matches, tiedSet)
+      table.sort(sub, function(a, b)
+        local ha, hb = h2h[a.id], h2h[b.id]
+        if ha.pts ~= hb.pts then return ha.pts > hb.pts end
+        if ha.gd ~= hb.gd then return ha.gd > hb.gd end
+        if ha.gf ~= hb.gf then return ha.gf > hb.gf end
+        if a.fp ~= b.fp then return a.fp < b.fp end
+        return a.id < b.id
+      end)
+      for k = 1, #sub do rows[i + k - 1] = sub[k] end
+    end
+    i = j + 1
+  end
   return rows
 end
 

@@ -301,19 +301,20 @@ end
 local function finishMatch()
   if not kickoffMode and not comp.leagueMode and bracket and match.timerUsed and match.timerUsed[1] then bracket.timerUsed = true end
   local ga, gb = match.score[1], match.score[2]
-  local winner, pens, penScore
+  local winner, pens, penScore = nil, false, nil
+  local isDrawAllowed = (match.drawRule == "draw") or comp.leagueMode
+    or (comp.wcMode and comp.wc and comp.wc.stage == "groups")
   if ga > gb then
     winner = current.a
   elseif gb > ga then
     winner = current.b
-  elseif comp.leagueMode then
-    winner = nil
+  elseif isDrawAllowed then
+    -- Group-stage World Cup, League, or Draw-Allowed Friendly: a draw is ALWAYS a real draw (no fake penalties!)
+    winner, pens = nil, false
   elseif match.shootout and match.shootout.winner then
     winner = (match.shootout.winner == 1) and current.a or current.b
     pens = true
     penScore = { match.shootout.scores[1], match.shootout.scores[2] }
-  elseif kickoffMode and match.drawRule == "draw" then
-    winner = nil
   else
     winner, pens = Bracket.penalties(current.a, current.b), true
   end
@@ -322,7 +323,13 @@ local function finishMatch()
     local homeIsA = (m.homeId == current.a.id)
     local hg, ag = homeIsA and ga or gb, homeIsA and gb or ga
     local winId = winner and winner.id or nil
-    comp.wc:recordMatch(m, hg, ag, match.goalLog, winId, pens)
+    local fp1, fp2 = 0, 0
+    for _, p in ipairs(match.players) do
+      local pts = (p.yellows or 0) + (p.dismissed and 3 or 0)
+      if p.team == 1 then fp1 = fp1 + pts else fp2 = fp2 + pts end
+    end
+    local fpH, fpA = homeIsA and fp1 or fp2, homeIsA and fp2 or fp1
+    comp.wc:recordMatch(m, hg, ag, match.goalLog, winId, pens, fpH, fpA)
     -- Non-blocking incremental background simulation (1 fixture/frame -> ZERO freeze on Android/desktop!)
     comp.wc:prepareSimQueue()
     comp.wc:save()

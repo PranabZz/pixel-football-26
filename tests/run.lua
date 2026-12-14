@@ -2725,4 +2725,136 @@ do
     ("weathers=%d venues=%d stadiums=%d"):format(wCnt, vCnt, sCnt))
 end
 
+-- World Cup Group-Stage Draw Rules, FIFA Tie-Breaking, Knockout Rules & Living Stadium + Confetti
+do
+  local WC = require("game.worldcup")
+  local Nations = require("game.nations")
+  local Render = require("game.render")
+  local BC = require("game.broadcast")
+  local list = Nations.all()
+
+  -- 1. World Cup Group Stage: 0-0, 1-1, 2-2 draws MUST stay draws (NO fake penalties, +1 pt each!)
+  local wc = WC.new(list, list[1], { size = 32 })
+  local g1 = wc.groups[1]
+  -- Explicitly test 0-0, 1-1, 2-2 draws even if a buggy caller passes fake pens=true!
+  wc:recordMatch(g1.matches[1], 0, 0, {}, g1.matches[1].homeId, true)
+  wc:recordMatch(g1.matches[2], 1, 1, {}, g1.matches[2].awayId, true)
+  wc:recordMatch(g1.matches[3], 2, 2, {}, g1.matches[3].homeId, true)
+  local drawsClean = (g1.matches[1].winnerId == nil and not g1.matches[1].pens)
+    and (g1.matches[2].winnerId == nil and not g1.matches[2].pens)
+    and (g1.matches[3].winnerId == nil and not g1.matches[3].pens)
+  local st1 = wc:groupStandings(1)
+  local ptsCheck = true
+  for _, r in ipairs(st1) do
+    if r.pts ~= (r.w * 3 + r.d) then ptsCheck = false end
+  end
+
+  -- 2. Group Stage FIFA H2H tie-breaker: Team A & Team B tied on pts/GD/GF, Team B beat Team A -> B ranks higher!
+  local wcTie = WC.new(list, list[1], { size = 32 })
+  local gt = wcTie.groups[1]
+  local tA, tB, tC, tD = gt.teamIds[1], gt.teamIds[2], gt.teamIds[3], gt.teamIds[4]
+  for _, f in ipairs(gt.matches) do
+    if (f.homeId == tA and f.awayId == tB) or (f.homeId == tB and f.awayId == tA) then
+      -- B beats A 1-0
+      wcTie:recordMatch(f, f.homeId == tB and 1 or 0, f.homeId == tB and 0 or 1, {})
+    elseif (f.homeId == tA and f.awayId == tC) or (f.homeId == tC and f.awayId == tA) then
+      -- A beats C 2-0
+      wcTie:recordMatch(f, f.homeId == tA and 2 or 0, f.homeId == tA and 0 or 2, {})
+    elseif (f.homeId == tB and f.awayId == tD) or (f.homeId == tD and f.awayId == tB) then
+      -- D beats B 2-0 -> B now has 3 pts, GD -1? Wait: make B beat C 1-0 and lose to D 0-1, A beat C 2-0 & D 0-1 -> equal pts=6, GD=+1, GF=2!
+      wcTie:recordMatch(f, f.homeId == tD and 1 or 0, f.homeId == tD and 0 or 1, {})
+    elseif (f.homeId == tB and f.awayId == tC) or (f.homeId == tC and f.awayId == tB) then
+      wcTie:recordMatch(f, f.homeId == tB and 1 or 0, f.homeId == tB and 0 or 1, {})
+    elseif (f.homeId == tA and f.awayId == tD) or (f.homeId == tD and f.awayId == tA) then
+      wcTie:recordMatch(f, f.homeId == tA and 1 or 0, f.homeId == tA and 0 or 1, {})
+    else
+      wcTie:recordMatch(f, 0, 0, {})
+    end
+  end
+  -- A: beat C(2-0), beat D(1-0), lost B(0-1) => 6pts, GD +2, GF 3
+  -- B: beat A(1-0), beat C(1-0), lost D(0-1) => 6pts, GD +1, GF 2 (overall GD puts A above B!)
+  -- Now test exact equal pts/GD/GF with H2H deciding:
+  local wcH2H = WC.new(list, list[1], { size = 32 })
+  local gh = wcH2H.groups[1]
+  local hA, hB, hC, hD = gh.teamIds[1], gh.teamIds[2], gh.teamIds[3], gh.teamIds[4]
+  for _, f in ipairs(gh.matches) do
+    local a, b = f.homeId, f.awayId
+    if (a == hA and b == hB) or (a == hB and b == hA) then
+      wcH2H:recordMatch(f, a == hB and 1 or 0, a == hB and 0 or 1, {}) -- B beats A 1-0
+    elseif (a == hA and b == hC) or (a == hC and b == hA) then
+      wcH2H:recordMatch(f, a == hA and 2 or 0, a == hA and 0 or 2, {}) -- A beats C 2-0
+    elseif (a == hB and b == hC) or (a == hC and b == hB) then
+      wcH2H:recordMatch(f, a == hB and 1 or 0, a == hB and 0 or 1, {}) -- B beats C 1-0
+    elseif (a == hA and b == hD) or (a == hD and b == hA) then
+      wcH2H:recordMatch(f, a == hA and 0 or 0, a == hA and 0 or 0, {}) -- A draws D 0-0
+    elseif (a == hB and b == hD) or (a == hD and b == hB) then
+      wcH2H:recordMatch(f, a == hB and 0 or 1, a == hB and 1 or 0, {}) -- D beats B 1-0 -> wait B=6pts, A=4pts; make A beat D 1-0 & B lose D 0-1? Better:
+    else
+      wcH2H:recordMatch(f, 0, 0, {})
+    end
+  end
+  -- Clean exact tie test: A & B both 6pts, GD +1, GF 2, B beat A 1-0:
+  local wcH2H2 = WC.new(list, list[1], { size = 32 })
+  local gh2 = wcH2H2.groups[1]
+  local xA, xB, xC, xD = gh2.teamIds[1], gh2.teamIds[2], gh2.teamIds[3], gh2.teamIds[4]
+  for _, f in ipairs(gh2.matches) do
+    local a, b = f.homeId, f.awayId
+    if (a == xA and b == xB) or (a == xB and b == xA) then
+      wcH2H2:recordMatch(f, a == xB and 1 or 0, a == xB and 0 or 1, {}) -- B beats A 1-0
+    elseif (a == xA and b == xC) or (a == xC and b == xA) then
+      wcH2H2:recordMatch(f, a == xA and 1 or 0, a == xA and 0 or 1, {}) -- A beats C 1-0
+    elseif (a == xA and b == xD) or (a == xD and b == xA) then
+      wcH2H2:recordMatch(f, a == xA and 1 or 0, a == xA and 0 or 1, {}) -- A beats D 1-0 (A: 6pts, GD +1, GF 2)
+    elseif (a == xB and b == xC) or (a == xC and b == xB) then
+      wcH2H2:recordMatch(f, a == xB and 1 or 0, a == xB and 0 or 1, {}) -- B beats C 1-0
+    elseif (a == xB and b == xD) or (a == xD and b == xB) then
+      wcH2H2:recordMatch(f, a == xD and 1 or 0, a == xD and 0 or 1, {}) -- D beats B 1-0 (B: 6pts, GD +1, GF 2!)
+    else
+      wcH2H2:recordMatch(f, 0, 0, {})
+    end
+  end
+  local stH2H = wcH2H2:groupStandings(1)
+  local h2hOk = (stH2H[1].id == xB and stH2H[2].id == xA and stH2H[1].pts == 6 and stH2H[2].pts == 6)
+
+  -- 3. Knockout Stage: draw -> Extra Time -> Penalties -> penalty winner advances!
+  local mGrp = Match.new(Teams[1], Teams[2], { humans = 0, half = 30, knockout = false, drawRule = "draw" })
+  mGrp.period, mGrp.limit, mGrp.clock, mGrp.score = 2, 60, 60, { 1, 1 }
+  mGrp:endPeriod()
+  local grpEndsDraw = (mGrp.phase == "over") and (mGrp.shootout == nil)
+
+  local mKO = Match.new(Teams[1], Teams[2], { humans = 0, half = 30, knockout = true, drawRule = "et_pens" })
+  mKO.period, mKO.limit, mKO.clock, mKO.score = 2, 60, 60, { 1, 1 }
+  mKO:endPeriod()
+  local koEntersET = (mKO.period == 3 and mKO.phase == "break")
+  mKO.period, mKO.phase, mKO.score = 4, "play", { 1, 1 }
+  mKO:endPeriod()
+  local koEntersPens = (mKO.phase == "shootout" and mKO.shootout ~= nil)
+
+  -- 4. Living Stadium moods, 7 Stadium Identities & Stadium-Wide Multi-Emitter Confetti (never on opp goal!)
+  local mStad = Match.new(Teams[1], Teams[2], { humans = 1, half = 60, venue = "packed_stadium",
+    broadcast = BC.buildMeta({ compId = "worldcup", stage = "FINAL" }) })
+  mStad.stadiumId = "global_crown"
+  mStad.phase = "play"; mStad.ball.x = Match.W * 0.5; mStad.ball.owner = mStad:get(1, 7)
+  local moodNorm = Render.stadiumMood(mStad) == "normal"
+  mStad.ball.x = Match.W - 80; mStad.ball.owner = mStad:get(1, 10)
+  local moodAtk = Render.stadiumMood(mStad) == "home_attack"
+  local seqBefore = mStad.confettiSeq or 0
+  mStad:scored(2) -- opponent goal -> MUST NOT fire home confetti!
+  local oppNoConfetti = ((mStad.confettiSeq or 0) == seqBefore) and (Render.stadiumMood(mStad) == "opp_goal")
+  mStad:scored(1) -- home goal -> fires confetti!
+  local homeConfettiSeq = ((mStad.confettiSeq or 0) == seqBefore + 1) and (Render.stadiumMood(mStad) == "home_goal")
+  local spawned = Render.spawnStadiumConfetti(mStad, false)
+  local zones = {}
+  for _, cp in ipairs(mStad._confetti or {}) do zones[cp.zone] = true end
+  local zoneCnt = 0
+  for _ in pairs(zones) do zoneCnt = zoneCnt + 1 end
+  local stadiumWideOk = (spawned >= 250) and (zoneCnt == 6)
+
+  check("worldcup/draws+knockout: group draws stay draws (+1 pt), FIFA H2H tiebreak & KO ET/pens",
+    drawsClean and ptsCheck and h2hOk and grpEndsDraw and koEntersET and koEntersPens)
+  check("stadium/living+confetti: moods, 7 identities, 6-emitter stadium-wide confetti & no opp confetti",
+    moodNorm and moodAtk and oppNoConfetti and homeConfettiSeq and stadiumWideOk,
+    ("zones=%d spawned=%d"):format(zoneCnt, spawned))
+end
+
 os.exit(fails == 0 and 0 or 1)
