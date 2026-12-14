@@ -1,0 +1,27 @@
+# Local secrets & API keys (NEVER commit!)
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.pem
+*.key
+
+# Build artifacts & packaged archives (rebuilt via tools/build_apk.sh)
+*.apk
+*.apk.idsig
+*.love
+tools/love-*.apk
+
+# Runtime caches & local user configs
+commentary_cache/
+*.cfg
+*.tmp
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*~
+__pycache__/
+*.pyc
