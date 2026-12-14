@@ -653,15 +653,9 @@ function Hud.drawIntroPix(match, stadiumName, vw, vh, tick)
 
   -- BEAT 1 (0..4.5s): FULL COMPETITION-SPECIFIC BROADCAST INTRO WITH CUSTOM ARTWORK!
   if t < 4.5 then
-    local bg = BC.getImage(th.id)
-    if bg then
-      local iw, ih = bg:getDimensions()
-      local sc = math.max(W / iw, H / ih)
-      local ox, oy = math.floor((W - iw * sc) / 2), math.floor((H - ih * sc) / 2)
-      love.graphics.setColor(1, 1, 1, 1)
-      love.graphics.draw(bg, ox, oy, 0, sc, sc)
-      love.graphics.setColor(0.02, 0.04, 0.09, 0.42)
-      love.graphics.rectangle("fill", 0, 0, W, H)
+    local Brand = require("game.brand")
+    if Brand.drawCover(Brand.backdropKeyFor(match, th.id), 0, 0, W, H, { scrim = "broadcast", dark = 0.70 }) then
+      Brand.drawLogo("emblem_mono_light", W - 52, H - 48, 40, 40, 1, 1, 0.55)
     else
       love.graphics.setColor(th.panel[1], th.panel[2], th.panel[3], 0.94)
       love.graphics.rectangle("fill", 0, 0, W, H)

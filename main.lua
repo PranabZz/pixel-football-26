@@ -21,6 +21,7 @@ local M        = {
   TrophyUI   = require("game.trophy_ui"),
   Training   = require("game.training"),
   TrainingUI = require("game.training_ui"),
+  Brand      = require("game.brand"),
 }
 local Render   = require("game.render")
 local Color    = require("engine.color")
@@ -1697,6 +1698,9 @@ end
 
 -- Pixel night stadium backdrop for the SUPER SOCCER style Home Screen (426x240)
 local function drawHomeStadiumPix()
+  if M.Brand.drawCover("main_menu", 0, 0, UW, UH, { scrim = "left", dark = 0.85, alignX = 0.75 }) then
+    return true
+  end
   if homeBgImg then
     love.graphics.setColor(1, 1, 1, 1)
     local iw, ih = homeBgImg:getDimensions()
@@ -1974,11 +1978,12 @@ function love.draw()
     end)
   elseif state == "title" then
     drawUiCanvas(function()
-      drawHomeStadiumPix()
-      -- Big 16-bit SNES arcade title (like SUPER SOCCER!)
-      Pix.arcadeTitle("PIXEL", 28, 22, 4, "left")
-      Pix.arcadeTitle("SOCCER", 24, 58, 4, "left")
-      Pix.print("WORLD EDITION 26", 30, 94, 1, { 0.98, 0.88, 0.28, 1 }, "left", nil, true)
+      local premium = drawHomeStadiumPix()
+      if not (premium and M.Brand.drawLogo("primary", 14, 18, 250, 78, 0, 0.5)) then
+        Pix.arcadeTitle("PIXEL", 28, 22, 4, "left")
+        Pix.arcadeTitle("SOCCER", 24, 58, 4, "left")
+        Pix.print("WORLD EDITION 26", 30, 94, 1, { 0.98, 0.88, 0.28, 1 }, "left", nil, true)
+      end
 
       -- NEPALI TV pixel badge top-right
       Pix.box(UW - 76, 8, 68, 12, { 0.94, 0.96, 0.98, 1 }, { 0.04, 0.05, 0.09, 1 })

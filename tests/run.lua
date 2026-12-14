@@ -3071,4 +3071,22 @@ do
       tostring(l5Passed), tostring(l6Passed), tostring(l7Passed), Training.completedCount(sess.progress)))
 end
 
+-- Brand identity: assets present, cover crop never stretches, competition backdrop routing, single-active cache
+do
+  local Brand = require("game.brand")
+  local allFiles = true
+  for _, p in pairs(Brand.BACKDROPS) do if not io.open(p, "rb") then allFiles = false end end
+  for _, p in pairs(Brand.LOGOS) do if not io.open(p, "rb") then allFiles = false end end
+  local _, _, s1, dw, dh = Brand.coverTransform(1280, 720, 0, 0, 640, 480)
+  local coverOk = math.abs(dw / dh - 1280 / 720) < 1e-6 and dw >= 640 and dh >= 480
+  local routeOk = Brand.backdropKeyFor({ broadcast = { compId = "worldcup", stage = "FINAL" } }) == "worldcup_final"
+    and Brand.backdropKeyFor({ broadcast = { compId = "worldcup", stage = "GROUP A" } }) == "worldcup"
+    and Brand.backdropKeyFor({ broadcast = { compId = "league" } }) == "league"
+    and Brand.backdropKeyFor({ broadcast = { compId = "friendly" } }) == "friendly"
+  Brand.getBackdrop("league"); Brand.getBackdrop("friendly")
+  local cacheOk = Brand.activeBackdropKey() == "friendly"
+  check("brand/identity: 5 backdrops + 6 logos exist, cover crop keeps aspect, routing & single-active cache",
+    allFiles and coverOk and routeOk and cacheOk)
+end
+
 os.exit(fails == 0 and 0 or 1)

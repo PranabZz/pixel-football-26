@@ -1,6 +1,7 @@
 -- game/broadcast.lua — Mode-specific televised broadcast identity & artwork manager.
 -- Pure-Lua metadata & themes (headless-testable); LÖVE image loading is lazy & safe.
 local Nations = require("game.nations")
+local Brand = require("game.brand")
 
 local BC = {}
 
@@ -12,11 +13,11 @@ BC.THEMES = {
     shortTitle = "WORLD CUP",
     bug = "GLOBAL TV",
     replayTag = "WC REPLAY",
-    bgPath = "assets/broadcast/worldcup_bg.png",
-    primary = { 0.96, 0.77, 0.09, 1 },   -- Royal Gold
-    accent  = { 0.86, 0.08, 0.24, 1 },   -- Crimson
-    panel   = { 0.04, 0.06, 0.14, 0.92 },
-    border  = { 0.96, 0.77, 0.09, 1 },
+    bgPath = Brand.BACKDROPS.worldcup,
+    primary = { 0.90, 0.72, 0.29, 1 },   -- Championship Gold
+    accent  = { 0.84, 0.16, 0.22, 1 },   -- International Crimson
+    panel   = { 0.04, 0.07, 0.14, 0.90 },
+    border  = { 0.90, 0.72, 0.29, 1 },
     dramatic = true,
   },
   league = {
@@ -25,11 +26,11 @@ BC.THEMES = {
     shortTitle = "WORLD LEAGUE",
     bug = "LEAGUE TV",
     replayTag = "LEAGUE REPLAY",
-    bgPath = "assets/broadcast/league_bg.png",
-    primary = { 0.13, 0.83, 0.93, 1 },   -- Electric Cyan
-    accent  = { 0.09, 0.64, 0.29, 1 },   -- Emerald
-    panel   = { 0.04, 0.09, 0.17, 0.92 },
-    border  = { 0.13, 0.83, 0.93, 1 },
+    bgPath = Brand.BACKDROPS.league,
+    primary = { 0.22, 0.76, 0.92, 1 },   -- Broadcast Steel Cyan
+    accent  = { 0.16, 0.74, 0.45, 1 },   -- Pitch Emerald
+    panel   = { 0.04, 0.08, 0.16, 0.90 },
+    border  = { 0.22, 0.76, 0.92, 1 },
     dramatic = false,
   },
   friendly = {
@@ -38,31 +39,18 @@ BC.THEMES = {
     shortTitle = "FRIENDLY",
     bug = "MATCHDAY TV",
     replayTag = "REPLAY",
-    bgPath = "assets/broadcast/friendly_bg.png",
-    primary = { 0.94, 0.97, 1.00, 1 },   -- Crisp White
-    accent  = { 0.22, 0.74, 0.97, 1 },   -- Sky Blue
-    panel   = { 0.06, 0.14, 0.25, 0.90 },
-    border  = { 0.45, 0.78, 0.98, 1 },
+    bgPath = Brand.BACKDROPS.friendly,
+    primary = { 0.96, 0.97, 0.99, 1 },   -- Crisp Broadcast White
+    accent  = { 0.30, 0.74, 0.94, 1 },   -- Clear Sky Blue
+    panel   = { 0.05, 0.11, 0.20, 0.88 },
+    border  = { 0.52, 0.78, 0.96, 1 },
     dramatic = false,
   },
 }
 
-local imgCache = {}
-
-function BC.getImage(compId)
-  if not (love and love.graphics and love.filesystem) then return nil end
-  local th = BC.THEMES[compId] or BC.THEMES.friendly
-  if imgCache[th.id] ~= nil then return imgCache[th.id] or nil end
-  if love.filesystem.getInfo(th.bgPath) then
-    local ok, img = pcall(love.graphics.newImage, th.bgPath)
-    if ok and img then
-      img:setFilter("nearest", "nearest")
-      imgCache[th.id] = img
-      return img
-    end
-  end
-  imgCache[th.id] = false
-  return nil
+function BC.getImage(compId, match)
+  local key = Brand.backdropKeyFor(match, compId)
+  return Brand.getBackdrop(key)
 end
 
 -- Build normalized broadcast metadata from match options / competition state
