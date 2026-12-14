@@ -3,12 +3,12 @@ package.path = "./?.lua;./?/init.lua;" .. package.path
 local fails = 0
 local function check(name, ok, info) print((ok and "PASS " or "FAIL ") .. name .. (info and ("  " .. info) or "")); if not ok then fails = fails + 1 end end
 
-local Match, Teams, Bracket = require("game.match"), require("game.teams"), require("game.bracket")
+local Match, Teams, Bracket = require("src.gameplay.match.match"), require("src.data.teams"), require("src.competitions.bracket")
 check("8 teams", #Teams == 8)
 
 -- Audio settings remain independent and the pure-Lua audio layer loads without LÖVE.
 do
-  local Audio = require("game.audio")
+  local Audio = require("src.audio.audio_manager")
   Audio.master, Audio.music, Audio.crowd, Audio.ball, Audio.referee, Audio.sfx, Audio.muted = 0.8, 0.4, 0.6, 0.7, 0.9, 0.7, false
   Audio.adjust("music", 0.1)
   Audio.set("muted", true)
@@ -20,7 +20,7 @@ end
 
 -- Full kit palettes are checked across every possible cup fixture pairing.
 do
-  local Kits = require("game.kits")
+  local Kits = require("src.data.kits")
   local valid, fixtures = true, 0
   for _, home in ipairs(Teams) do
     if not home.homeGK or not home.awayGK then valid = false end
@@ -806,7 +806,7 @@ do
   local timerRemoved = not oldTimer:activateAbility()
 
   -- Special commentary lines for Power Shot & Spinner Shot
-  local Comm = require("game.commentary")
+  local Comm = require("src.audio.commentary")
   local cpLine = Comm.generateLine("goal", spin, { team = 1, playerName = sk.name, special = "power" })
   local csLine = Comm.generateLine("goal", spin, { team = 1, playerName = sk.name, special = "spinner" })
   local specCommOk = (cpLine:find("ROCKET") ~= nil) and (csLine:find("CURVE") ~= nil)
@@ -930,7 +930,7 @@ end
 
 -- Instant goal replay: records frames, auto-triggers after goal, plays slow-mo view & skips cleanly
 do
-  local Replay = require("game.replay")
+  local Replay = require("src.presentation.replays.replay")
   local m = Match.new(Teams[1], Teams[2], { humans = 0, half = 60, kickoff = 1 })
   local rp = Replay.new()
   for _ = 1, 90 do m:update(1/60, {}); rp:record(m, 1/60) end
@@ -992,7 +992,7 @@ end
 
 -- Paper-backed AI tests: Shape Graphs (Brandes 2025), TacticAI (Wang 2024), Attention MARL (Smit 2023)
 do
-  local AI = require("game.ai")
+  local AI = require("src.ai.core.player_ai")
   local m = Match.new(Teams[1], Teams[2], { humans = 0, half = 60, kickoff = 1 })
   local g1 = AI.computeShapeGraph(m, 1)
   local okGraph = g1 and g1.edges and g1.edges[10] and #g1.edges[10] == 3
@@ -1083,8 +1083,8 @@ end
 
 -- Mobile UI responsiveness, safe-area layout, simultaneous multi-touch & pass/shoot power gauges
 do
-  local Touch = require("game.touch")
-  local Pix = require("game.pixfont")
+  local Touch = require("src.input.mobile.touch")
+  local Pix = require("src.ui.pixfont")
   local fitted, fitScale = Pix.fit("A VERY LONG MENU ITEM", 72, 2, 1)
   local wrapped = Pix.wrap("A description that needs several lines to fit", 60, 1, 3)
   check("pixel UI text: fit and bounded wrapping", Pix.width(fitted, fitScale) <= 72 and #wrapped <= 3 and Pix.width(wrapped[#wrapped], 1) <= 60)
@@ -1231,7 +1231,7 @@ end
 
 -- Balanced AI shooting + Crosses + Volleys + User/AI GK directional distribution
 do
-  local AI = require("game.ai")
+  local AI = require("src.ai.core.player_ai")
   local m = Match.new(Teams[1], Teams[2], { humans = 0, half = 60, kickoff = 1 })
   m.phase = "play"
   local p = m:get(1, 10)
@@ -1280,8 +1280,8 @@ end
 
 -- Foul Replay System & Mobile Controls Developer Preview
 do
-  local Replay = require("game.replay")
-  local Touch = require("game.touch")
+  local Replay = require("src.presentation.replays.replay")
+  local Touch = require("src.input.mobile.touch")
   local m = Match.new(Teams[1], Teams[2], { humans = 0, half = 60, kickoff = 1 })
   m.phase = "play"
   local rp = Replay.new()
@@ -1438,7 +1438,7 @@ end
 
 -- Customizable Tournaments, 8-Team League Mode (La Liga H2H) & Match Duration System
 do
-  local League = require("game.league")
+  local League = require("src.competitions.league")
 
   -- 1-5. 8-team double round-robin schedule invariants
   local lg = League.new(Teams, Teams[1], { halfSecs = 240, difficulty = "normal" })
@@ -1606,7 +1606,7 @@ do
     ("score=%d-%d passes=%d"):format(mSim.score[1], mSim.score[2], mSim.stats[1].passesCompleted + mSim.stats[2].passesCompleted))
 
   -- Revamped Football Audio: bundled licensed asset presence + goal classification + scene safety
-  local Audio = require("game.audio")
+  local Audio = require("src.audio.audio_manager")
   local requiredAudio = {
     "assets/audio/music/freesound_simple_game_loop_cc0.mp3",
     "assets/audio/music/pixabay_football_stadium_loop.ogg",
@@ -1652,7 +1652,7 @@ do
     allExist and gkOk, missing ~= "" and ("missing=" .. missing) or ("files=" .. #requiredAudio))
 
   -- Custom Pitch, Weather (3) x Venue (5) = 15 Combinations + Surface Physics + Crowd Atmosphere
-  local Env = require("game.environment")
+  local Env = require("src.data.environment")
   local combosOk, comboCount = true, 0
   for _, wk in ipairs(Env.WEATHER_KEYS) do
     for _, vk in ipairs(Env.VENUE_KEYS) do
@@ -1687,8 +1687,8 @@ do
     ("combos=%d roll=%.0f/%.0f/%.0f"):format(comboCount, dRain, dSun, dSnow))
 
   -- Global International Expansion: 64 National Teams (6 continents), 32/48 World Cup, 16/20 World League, 6W/6V/7S
-  local Nations = require("game.nations")
-  local WorldCup = require("game.worldcup")
+  local Nations = require("src.data.nations")
+  local WorldCup = require("src.competitions.worldcup")
   local allN = Nations.all()
   local contSeen, nationOk = {}, (#allN >= 64)
   for _, n in ipairs(allN) do
@@ -1745,8 +1745,8 @@ do
     #Env.WEATHER_KEYS == 6 and #Env.VENUE_KEYS == 6 and #Env.STADIUM_KEYS == 7)
 
   -- Mobile-First Menu UI Registry: < BACK, CONFIRM >, no accidental empty-space taps, desktop isolation
-  local MenuUI = require("game.menu_ui")
-  local Touch = require("game.touch")
+  local MenuUI = require("src.ui.menu_ui")
+  local Touch = require("src.input.mobile.touch")
   Touch.enabled = true
   MenuUI.begin()
   local backHit, confirmHit = false, false
@@ -1764,8 +1764,8 @@ end
 
 -- Position-Based Player Attributes & Realistic Gameplay Calibration
 do
-  local Attr = require("game.attributes")
-  local AI = require("game.ai")
+  local Attr = require("src.gameplay.players.attributes.attributes")
+  local AI = require("src.ai.core.player_ai")
   local m = Match.new(Teams[1], Teams[2], { humans = 0, half = 60, kickoff = 1 })
   local def = m:get(1, 3)  -- DEF
   local mid = m:get(1, 7)  -- MID
@@ -1873,7 +1873,7 @@ end
 
 -- Intelligent Free-Kick Positioning & Set-Piece AI (all zones, wall, GK, smooth runs & indirect rule)
 do
-  local AI = require("game.ai")
+  local AI = require("src.ai.core.player_ai")
   local W, H = Match.W, Match.H
 
   -- 1. Central free kick near penalty area
@@ -1956,7 +1956,7 @@ end
 
 -- Developer Mode: Manual Free-Kick Position Tester
 do
-  local FKT = require("game.fk_tester")
+  local FKT = require("src.developer.labs.fk_tester")
   local st = FKT.new()
   -- 1. Direct FK inside opponent box clamps cleanly outside box; indirect allows inside box
   local vx, vy = FKT.validateCoord(Match.W - 40, Match.H / 2, 1, false)
@@ -2090,8 +2090,8 @@ end
 
 -- Dynamic Competition Broadcast Presentation + Close-Chance Replay System
 do
-  local BC = require("game.broadcast")
-  local Replay = require("game.replay")
+  local BC = require("src.ui.broadcast")
+  local Replay = require("src.presentation.replays.replay")
   local allArt = true
   for _, cid in ipairs({ "worldcup", "league", "friendly" }) do
     local th = BC.THEMES[cid]
@@ -2169,8 +2169,8 @@ end
 
 -- Complete Football Match Audio System (Whistles, Home vs Opp Goals, Booing/Support, Crowd States & Competition Scale)
 do
-  local Audio = require("game.audio")
-  local BC = require("game.broadcast")
+  local Audio = require("src.audio.audio_manager")
+  local BC = require("src.ui.broadcast")
 
   -- 1) Independent players volume bus + competition scaling
   Audio.set("players", 0.65)
@@ -2303,9 +2303,9 @@ end
 
 -- ElevenLabs Expressive Single-Voice Football Commentary (All 8 Full Match Journeys + Bundled MP3 Pack)
 do
-  local Comm = require("game.commentary")
-  local Audio = require("game.audio")
-  local BC = require("game.broadcast")
+  local Comm = require("src.audio.commentary")
+  local Audio = require("src.audio.audio_manager")
+  local BC = require("src.ui.broadcast")
 
   Comm.init()
   Comm.resetMatch()
@@ -2313,10 +2313,10 @@ do
   Audio.set("commentary", 0.85)
   Audio.set("commentaryLang", "en")
 
-  -- 0. Single primary commentator enforced (NO co-commentator) & NO subtitles in game/hud.lua
+  -- 0. Single primary commentator enforced (NO co-commentator) & NO subtitles in src/ui/hud.lua
   local singleVoiceOk = (#Comm.VOICE_KEYS == 1) and (Comm.VOICES.gary == nil)
   local hudSrc = ""
-  do local f = io.open("game/hud.lua", "r"); if f then hudSrc = f:read("*a"); f:close() end end
+  do local f = io.open("src/ui/hud.lua", "r"); if f then hudSrc = f:read("*a"); f:close() end end
   local noSubtitlesOk = (hudSrc:find("Commentary.activeLine", 1, true) == nil)
     and (hudSrc:find("CO%-COM") == nil)
   -- Expressive tags never leak into non-v3 TTS text
@@ -2457,8 +2457,8 @@ end
 
 -- Dynamic Multi-Layer Football Stadium Crowd Atmosphere (All 10 Acceptance Tests)
 do
-  local Crowd = require("game.crowd")
-  local BC = require("game.broadcast")
+  local Crowd = require("src.audio.crowd_audio")
+  local BC = require("src.ui.broadcast")
 
   -- Verify all 9 ElevenLabs Sound Generation crowd & chant MP3s exist and are valid
   local elFiles = {
@@ -2557,7 +2557,7 @@ end
 
 -- Out-of-Play Transitions & Broadcast Pacing (Minimum 2.0s Reaction Window + All 8 Scenarios)
 do
-  local Replay = require("game.replay")
+  local Replay = require("src.presentation.replays.replay")
   local function runScenario(setupFn, expectKind, expectCause, expectReplay)
     local m = Match.new(Teams[1], Teams[2], { humans = 1, half = 60 })
     local rp = Replay.new()
@@ -2674,9 +2674,9 @@ end
 
 -- Post-Tournament Non-Blocking Sim Queue + On-Pitch Post-Match Celebrations & Trophy UI
 do
-  local WC = require("game.worldcup")
-  local Nations = require("game.nations")
-  local TrophyUI = require("game.trophy_ui")
+  local WC = require("src.competitions.worldcup")
+  local Nations = require("src.data.nations")
+  local TrophyUI = require("src.ui.trophy_ui")
   local list = Nations.all()
   local wc = WC.new(list, list[1], { size = 32 })
   local f = wc:userMatch()
@@ -2705,7 +2705,7 @@ end
 
 -- Random Environment Combo per Match (Weather + Venue + Global Stadium variety)
 do
-  local Env = require("game.environment")
+  local Env = require("src.data.environment")
   local seenW, seenV, seenS = {}, {}, {}
   local wCnt, vCnt, sCnt, allValid = 0, 0, 0, true
   local prev = nil
@@ -2727,10 +2727,10 @@ end
 
 -- World Cup Group-Stage Draw Rules, FIFA Tie-Breaking, Knockout Rules & Living Stadium + Confetti
 do
-  local WC = require("game.worldcup")
-  local Nations = require("game.nations")
-  local Render = require("game.render")
-  local BC = require("game.broadcast")
+  local WC = require("src.competitions.worldcup")
+  local Nations = require("src.data.nations")
+  local Render = require("src.presentation.rendering.render")
+  local BC = require("src.ui.broadcast")
   local list = Nations.all()
 
   -- 1. World Cup Group Stage: 0-0, 1-1, 2-2 draws MUST stay draws (NO fake penalties, +1 pt each!)
@@ -2859,8 +2859,8 @@ end
 
 -- 2.5D Layered Stadium Architecture, Parallax, Quality Scaling & 7 Distinct Venues
 do
-  local S25 = require("game.stadium25d")
-  local Env = require("game.environment")
+  local S25 = require("src.presentation.stadium.stadium25d")
+  local Env = require("src.data.environment")
   local archTypes, roofStyles = {}, {}
   local aCnt, rCnt, allHaveCfg = 0, 0, true
   for _, sid in ipairs(Env.STADIUM_KEYS) do
@@ -2893,7 +2893,7 @@ end
 
 -- Mobile Touch Controls: GK Rush simple button + 5-way Shoot contextual gestures & Curved Shot physics
 do
-  local Touch = require("game.touch")
+  local Touch = require("src.input.mobile.touch")
   Touch.enabled = true
   Touch.mobile = true
   local _, btns = Touch.layout(1280, 720)
@@ -2963,7 +2963,7 @@ end
 
 -- Training Ground: 7 interactive Tutorial lessons + progress persistence + Free Roam scenarios
 do
-  local Training = require("game.training")
+  local Training = require("src.gameplay.training.training")
   local prog = Training.newProgress()
   Training.saveProgress(prog)
   local sess = Training.createSession("tutorial", { progress = prog, teamA = Teams[1], teamB = Teams[2] })
@@ -3073,7 +3073,7 @@ end
 
 -- Brand identity: assets present, cover crop never stretches, competition backdrop routing, single-active cache
 do
-  local Brand = require("game.brand")
+  local Brand = require("src.ui.brand")
   local allFiles = true
   for _, p in pairs(Brand.BACKDROPS) do if not io.open(p, "rb") then allFiles = false end end
   for _, p in pairs(Brand.LOGOS) do if not io.open(p, "rb") then allFiles = false end end
@@ -3122,7 +3122,7 @@ do
   local lineGkStopsChip = gkSaved and mc2.score[1] == 0
 
   -- 3. Mirror match kit contrast
-  local Kits = require("game.kits")
+  local Kits = require("src.data.kits")
   local cloneA = {}
   for k, v in pairs(Teams[1]) do cloneA[k] = v end
   local kSel = Kits.select(Teams[1], cloneA)
@@ -3149,9 +3149,9 @@ end
 
 -- Refactored math modules: offside.lua, ball_physics.lua & shooting.lua direct invariants
 do
-  local Offside     = require("game.offside")
-  local BallPhysics = require("game.ball_physics")
-  local Shooting    = require("game.shooting")
+  local Offside     = require("src.gameplay.rules.offside.offside")
+  local BallPhysics = require("src.gameplay.ball.physics.ball_physics")
+  local Shooting    = require("src.gameplay.ball.shooting.shot")
 
   -- 1. Offside Law 11 direct checks (both attack directions)
   local halfX = Match.W * 0.5

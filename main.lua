@@ -3,36 +3,36 @@
 -- On ball:  S pass | Ctrl+S lob pass | D lob | Hold/release X through ball | A shoot | Ctrl+A lob shot
 -- Off ball: S press | D slide tackle | A standing tackle | X GK rush out
 local E        = require("engine")
-local Teams    = require("game.teams")
-local Kits     = require("game.kits")
-local Bracket  = require("game.bracket")
-local Match    = require("game.match")
+local Teams    = require("src.data.teams")
+local Kits     = require("src.data.kits")
+local Bracket  = require("src.competitions.bracket")
+local Match    = require("src.gameplay.match.match")
 local M        = {
-  League   = require("game.league"),
-  LeagueUI = require("game.league_ui"),
-  Env      = require("game.environment"),
-  EnvUI    = require("game.env_ui"),
-  Nations  = require("game.nations"),
-  WC        = require("game.worldcup"),
-  WorldUI   = require("game.world_ui"),
-  MenuUI     = require("game.menu_ui"),
-  Broadcast  = require("game.broadcast"),
-  Commentary = require("game.commentary"),
-  TrophyUI   = require("game.trophy_ui"),
-  Training   = require("game.training"),
-  TrainingUI = require("game.training_ui"),
-  Brand      = require("game.brand"),
+  League   = require("src.competitions.league"),
+  LeagueUI = require("src.ui.league_ui"),
+  Env      = require("src.data.environment"),
+  EnvUI    = require("src.ui.env_ui"),
+  Nations  = require("src.data.nations"),
+  WC        = require("src.competitions.worldcup"),
+  WorldUI   = require("src.ui.world_ui"),
+  MenuUI     = require("src.ui.menu_ui"),
+  Broadcast  = require("src.ui.broadcast"),
+  Commentary = require("src.audio.commentary"),
+  TrophyUI   = require("src.ui.trophy_ui"),
+  Training   = require("src.gameplay.training.training"),
+  TrainingUI = require("src.ui.training_ui"),
+  Brand      = require("src.ui.brand"),
 }
-local Render   = require("game.render")
+local Render   = require("src.presentation.rendering.render")
 local Color    = require("engine.color")
-local Stadium  = require("game.stadium")
-local Hud      = require("game.hud")
-local Pix      = require("game.pixfont")
-local Replay   = require("game.replay")
-local Touch        = require("game.touch")
-local TouchPreview = require("game.touch_preview")
-local Audio        = require("game.audio")
-local DevLab       = require("dev")
+local Stadium  = require("src.presentation.stadium.stadium")
+local Hud      = require("src.ui.hud")
+local Pix      = require("src.ui.pixfont")
+local Replay   = require("src.presentation.replays.replay")
+local Touch        = require("src.input.mobile.touch")
+local TouchPreview = require("src.input.mobile.touch_preview")
+local Audio        = require("src.audio.audio_manager")
+local DevLab       = require("src.developer.dashboard.dev_mode")
 local dev          = { on = false, slow = false }   -- DEV MODE (F1). See .claude/skills/dev-tools
 local devTapCount, devTapT = 0, 0                   -- Deliberate 5-tap unlock on NEPALI TV badge for Mobile Controls Preview
 
