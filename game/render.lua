@@ -587,15 +587,44 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
   end
   Stadium.drawGoalsBack(match.net)
 
+  -- Training Ground: practice cones & interactive tutorial target zone
+  if match.trainingCones then
+    for _, c in ipairs(match.trainingCones) do
+      local cx, cy = math.floor(c.x), math.floor(c.y)
+      love.graphics.setColor(0, 0, 0, 0.28)
+      love.graphics.ellipse("fill", cx, cy + 1, 6, 3)
+      love.graphics.setColor(0.98, 0.44, 0.08, 1)
+      love.graphics.rectangle("fill", cx - 4, cy - 2, 8, 3)
+      love.graphics.polygon("fill", cx - 3, cy - 2, cx + 3, cy - 2, cx, cy - 10)
+      love.graphics.setColor(1, 1, 1, 0.92)
+      love.graphics.rectangle("fill", cx - 2, cy - 6, 4, 2)
+    end
+  end
+  if match.trainingTarget then
+    local tg = match.trainingTarget
+    local tx, ty = math.floor(tg.x), math.floor(tg.y)
+    local r = tg.r or 22
+    local pulse = 0.55 + 0.35 * math.sin((time or 0) * 6.5)
+    love.graphics.setColor(0.18, 0.92, 1.0, pulse * 0.26)
+    love.graphics.ellipse("fill", tx, ty, r, r * 0.45)
+    love.graphics.setColor(0.24, 0.96, 1.0, pulse)
+    love.graphics.ellipse("line", tx, ty, r, r * 0.45)
+    love.graphics.setColor(1.0, 0.90, 0.22, pulse)
+    love.graphics.ellipse("line", tx, ty, r + 3, (r + 3) * 0.45)
+  end
+
   local highBall = (match.ball.z or 0) >= Match.GOAL_H
   local list = {}
   if not highBall then
     local held = match.ball.owner and match.ball.owner.role == "GK" and match.ball.owner.keeperHands
     list[#list+1] = { y = match.ball.y + (held and 1 or 0), ball = true }
   end
-  for _, p in ipairs(match.players) do list[#list+1] = { y = p.y, p = p } end
+  for _, p in ipairs(match.players) do
+    if not p.trainingParked then list[#list+1] = { y = p.y, p = p } end
+  end
   table.sort(list, function(a, b) return a.y < b.y end)
   for _, p in ipairs(match.players) do
+    if not p.trainingParked then
     love.graphics.setColor(0, 0, 0, 0.28)
     love.graphics.ellipse("fill", math.floor(p.x), math.floor(p.y), 10, 4)
     if p == match.powerKicker and (match.powerKickCinematic or 0) > 0 then
@@ -644,6 +673,7 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
     if match.powerupsEnabled and match.canPowerShot and match:canPowerShot(p) then
       love.graphics.setColor(1, 0.86, 0.16, 0.85)
       love.graphics.ellipse("line", math.floor(p.x), math.floor(p.y), 12, 5)
+    end
     end
   end
   -- Broadcast ground control ring + directional aim pointer under the controlled player

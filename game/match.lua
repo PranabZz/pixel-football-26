@@ -1368,6 +1368,7 @@ end
 
 -- Exact ballistic lob shot: arcs over an advancing keeper and drops under the crossbar (GOAL_H)
 function M:lobShot(p, targetY)
+  self.lastShotMode, self.lastShotBy, self.lastShotSeq = "chip", p, (self.lastShotSeq or 0) + 1
   local gx = self:oppGoalX(p.team)
   local ty = targetY or (H/2 + (rand() - 0.5) * (GOAL_HALF * 1.1))
   local dx, dy, d = norm(gx - p.x, ty - p.y)
@@ -1380,6 +1381,7 @@ function M:lobShot(p, targetY)
 end
 
 function M:shootBall(p, power, assist, mode)
+  self.lastShotMode, self.lastShotBy, self.lastShotSeq = mode or "normal", p, (self.lastShotSeq or 0) + 1
   power = clamp(power or 0.5, 0, 1)
   local atk = self:atkDir(p.team)
   local gx = self:oppGoalX(p.team)
@@ -1409,11 +1411,21 @@ function M:shootBall(p, power, assist, mode)
   local df = self:diffFor(p.team)
   local errMul = isHuman and 0.78 or df.shotErr
   local ang = atan2(dy, dx) + (rand() - 0.5) * attrErr * (0.65 + power * 0.55) * errMul
-  local speed, vz
+  local speed, vz, curveSpin = 0, 0, 0
   if mode == "low" then
-    -- Double-tap LOW DRIVEN SHOT: fast, powerful rocket skimming right on the grass!
+    -- LOW DRIVEN SHOT: fast, powerful rocket skimming right on the grass!
     speed = (415 + 225 * power) * spdMul * M.BALANCE.shotSpeed
     vz = 0
+  elseif mode == "curve" then
+    -- CURVED SHOT: noticeable aerodynamic Magnus sidespin influenced by player shooting, passing & weak foot!
+    speed = (315 + 215 * power) * spdMul * M.BALANCE.shotSpeed
+    vz = 75 + 125 * power
+    local curveSkill = (p.attrs and ((p.attrs.shooting or 65) * 0.5 + (p.attrs.passing or 65) * 0.35 + (p.attrs.composure or 65) * 0.15) or 70) / 100
+    local wfPen = weakFootShot and 0.72 or 1.0
+    local curveDir = (p.y < H / 2) and -1 or 1
+    -- Launch slightly outward so the continuous Magnus curve bends sharply back toward the far post!
+    ang = ang - curveDir * (0.14 + 0.08 * curveSkill)
+    curveSpin = curveDir * (3.2 + 2.4 * curveSkill * wfPen)
   else
     -- Normal physics-based shot:
     -- Low power (<= 0.25) stays flat on the ground (zero lift);
@@ -1427,8 +1439,10 @@ function M:shootBall(p, power, assist, mode)
     end
   end
   if pressured then speed = speed * (0.88 + rand() * 0.12) end
-  p.lastShotMode = (mode == "low") and "low" or "normal"
-  return self:startKick(p, math.cos(ang), math.sin(ang), speed, vz, "kick", false)
+  p.lastShotMode = (mode == "low" or mode == "curve") and mode or "normal"
+  local ok = self:startKick(p, math.cos(ang), math.sin(ang), speed, vz, "kick", false)
+  if ok and p.kick and curveSpin ~= 0 then p.kick.spin = curveSpin end
+  return ok
 end
 
 function M:startSlide(p)
@@ -1491,6 +1505,7 @@ local function launch(self, p, k)
   b.throughPower = k.throughPower
   b.x, b.y = p.x + k.ux*8, p.y + k.uy*8
   b.vx, b.vy, b.vz = k.ux*k.speed, k.uy*k.speed, k.vz
+  b.spin = k.spin or 0
   p.noPickup = 0.35
   b.lastTouch = p
   if b.indirectTaker and p ~= b.indirectTaker then b.indirectTouched = true end
@@ -2873,6 +2888,18 @@ function M:updatePlayer(p, dt, input)
         self:lobPassTo(p, q); p.passCharge = 0
         if p.state ~= "idle" and p.state ~= "run" then return end
       end
+      -- Mobile contextual 5-way Shoot gesture (Tap=Normal, Up=Chip, Left/Right=Low Driven, Down=Curved)
+      if input.shootMode and input.shootUp then
+        local pwr = math.max(0.24, p.charge or 0.45)
+        p.pendingShot, p.charge, p.passCharge, p.ignoreShootUp = nil, 0, 0, false
+        if input.shootMode == "chip" then
+          p.lastShotMode = "chip"
+          self:lobShot(p)
+        else
+          self:shootBall(p, pwr, true, input.shootMode)
+        end
+        if p.state == "kick" then return end
+      end
       if input.shootPressed and input.ctrl then
         self:lobShot(p); p.charge = 0; p.passCharge = 0; p.pendingShot = nil
         if p.state == "kick" then return end
@@ -4031,7 +4058,9 @@ function M:update(dt, input)
     return
   end
   if ph == "play" then
-    self.clock = self.clock + dt * (self.timeWarp and 4 or 1)
+    if not self.trainingMode then
+      self.clock = self.clock + dt * (self.timeWarp and 4 or 1)
+    end
     if self.powerKickCinematic > 0 then self.powerKickCinematic = math.max(0, self.powerKickCinematic - dt) end
     self.gkRush = (self.humans > 0 and input.gkRush and not (self.ball.owner and self.ball.owner.team == 1)) or false
     if self.humans > 0 then
@@ -4066,7 +4095,7 @@ function M:update(dt, input)
     end
     self:updateBall(dt)
     if self.ball.reboundT and self.ball.reboundT > 0 then self.ball.reboundT = math.max(0, self.ball.reboundT - dt) end
-    if self.phase == "play" and self.clock >= (self.limit + (self.stoppageSec or 0)) then self:endPeriod() end
+    if not self.trainingMode and self.phase == "play" and self.clock >= (self.limit + (self.stoppageSec or 0)) then self:endPeriod() end
   elseif ph == "shootout" then
     self:updateShootout(dt, input)
   elseif ph == "intro" then
@@ -4137,7 +4166,11 @@ function M:update(dt, input)
       if ph == "kickoff" then
         self:startKickoffRestart(self.kickTeam)
       elseif ph == "goal" then
-        self:resetKickoff(3 - self.scorer)
+        if self.trainingMode and self.onTrainingGoalReset then
+          self.onTrainingGoalReset(self)
+        else
+          self:resetKickoff(3 - self.scorer)
+        end
       elseif ph == "break" then
         local f = self.after; self.after = nil; if f then f() end
       end

@@ -15,6 +15,8 @@ local Touch = {
   released = {},  -- one-frame release events
   mobile = false,
   activeLayout = {},
+  gestureToast = nil, -- { label, col, t } brief contextual visual feedback for shoot gestures
+  highlightBtn = nil, -- optional button id highlighted during Tutorial lessons!
   -- Developer layout overrides (persisted separately in dev_touch_layout.lua; neutral by default!)
   dev = {
     stickScale = 1.0,
@@ -131,7 +133,7 @@ function Touch.layout(sw, sh, safe)
     { id = "pass",    x = rx - colStep,                   y = ry + math.floor(r * 0.10), r = r,    on = "PASS",    off = "SWITCH",   col = em, arrows = true },
     { id = "sprint",  x = rx,                             y = ry,                        r = rBig, on = "DASH",    off = "DASH&\nPRESS", col = em, arrows = true },
     { id = "shoot",   x = rx + math.floor(r * 0.08),      y = ry - rowStep - math.floor(r * 0.18), r = r, on = "SHOOT", off = "TACKLE", col = em, arrows = true },
-    { id = "through", x = rx - colStep + math.floor(r * 0.16), y = ry - rowStep + math.floor(r * 0.04), r = r, on = "THROUGH", off = "MATCH-UP", col = em, arrows = true },
+    { id = "through", x = rx - colStep + math.floor(r * 0.16), y = ry - rowStep + math.floor(r * 0.04), r = r, on = "THROUGH", off = "GK RUSH", col = em, arrows = true, offArrows = false },
     { id = "ability", x = rx - colStep - math.floor(r * 1.48), y = ry - math.floor(rowStep * 0.72), r = rAux, on = "POWER", off = "POWER", col = { 0.48, 0.24, 0.78 }, arrows = false },
     { id = "pause",   x = math.floor(sx + ssw * 0.5),     y = math.floor(sy + math.max(22, pad + 12)), r = 18, on = "||", off = "||", col = { 0.14, 0.20, 0.30 }, arrows = false },
   }
@@ -278,7 +280,7 @@ function Touch.consumeInput(input, match)
     if Touch.released.pass then Touch.flick.pass, Touch.origin.pass = nil, nil end
   end
 
-  -- 3. Top-Left: THROUGH (on-ball; flick UP = Lob/Cross) / MATCH-UP & GK RUSH (off-ball)
+  -- 3. Top-Left: THROUGH (on-ball; flick UP = Lob/Cross) / GK RUSH (off-ball: simple button tap/hold, NO swipes!)
   if onBall or not match then
     if Touch.held.through then input.throughDown = true end
     if Touch.released.through then
@@ -287,21 +289,38 @@ function Touch.consumeInput(input, match)
       Touch.flick.through, Touch.origin.through = nil, nil
     end
   else
-    if Touch.held.through then
-      input.pressDown = true
-      if Touch.flick.through == "up" then input.gkRush = true end
+    if Touch.held.through or Touch.pressed.through then
+      input.gkRush = true
     end
     if Touch.released.through then Touch.flick.through, Touch.origin.through = nil, nil end
   end
 
-  -- 4. Top-Right: SHOOT (on-ball; double-tap = Low Driven; flick UP = Lob Shot) / TACKLE (off-ball; flick DOWN/LEFT = Slide!)
-  if onBall or (match and (match.phase == "shootout" or match.phase == "setpiece")) then
+  -- 4. Top-Right: SHOOT (on-ball 5-way contextual gestures: Tap=Normal, Up=Chip, Left/Right=Low Driven, Down=Curved!)
+  --    / TACKLE (off-ball; flick DOWN/LEFT = Slide!)
+  local isSetPieceOrSO = match and (match.phase == "shootout" or match.phase == "setpiece")
+  if onBall or isSetPieceOrSO then
     if Touch.held.shoot or Touch.pressed.shoot then input.shootDown = true end
-    if Touch.pressed.shoot then input.shootPressed = true end
+    if isSetPieceOrSO and Touch.pressed.shoot then
+      input.shootPressed = true
+    end
     if Touch.released.shoot then
-      if Touch.flick.shoot == "up" then
-        input.ctrl = true; input.shootPressed = true
+      local fl = Touch.flick.shoot
+      if isSetPieceOrSO and not fl then
+        input.shootUp = true
+      elseif fl == "up" then
+        input.shootMode = "chip"
+        input.shootUp = true
+        Touch.gestureToast = { label = "CHIP SHOT", col = { 0.35, 0.92, 1.0 }, t = 0.65 }
+      elseif fl == "left" or fl == "right" then
+        input.shootMode = "low"
+        input.shootUp = true
+        Touch.gestureToast = { label = "LOW DRIVEN", col = { 1.0, 0.56, 0.18 }, t = 0.65 }
+      elseif fl == "down" then
+        input.shootMode = "curve"
+        input.shootUp = true
+        Touch.gestureToast = { label = "CURVED SHOT", col = { 0.84, 0.45, 1.0 }, t = 0.65 }
       else
+        input.shootMode = "normal"
         input.shootUp = true
       end
       Touch.flick.shoot, Touch.origin.shoot = nil, nil
@@ -427,10 +446,20 @@ function Touch.draw(match)
       or ((ab == "power_kick" or ab == "power_shot") and (match.powerKickPasses or 0) < 5)
       or (needsPoss and not (match.ball and match.ball.owner and match.ball.owner.team == 1 and match.ball.owner.role ~= "GK")))
 
+    local showArrows = b.arrows and (onBall or b.offArrows ~= false)
     -- Soft outer halo ring (signature eFootball look!)
-    if b.arrows then
+    if showArrows then
       love.graphics.setColor(c[1] * 0.6, c[2] * 0.7, c[3] * 0.6, (down and 0.45 or 0.22) * op)
       love.graphics.circle("fill", b.x, b.y, b.r + 5)
+    end
+
+    -- Tutorial highlight pulsing ring when a lesson focuses on this button
+    if Touch.highlightBtn == b.id then
+      local pulse = 0.65 + 0.35 * math.sin((love.timer and love.timer.getTime and love.timer.getTime() or 0) * 8)
+      love.graphics.setColor(1.0, 0.92, 0.22, pulse)
+      love.graphics.setLineWidth(3)
+      love.graphics.circle("line", b.x, b.y, b.r + 8)
+      love.graphics.setLineWidth(1)
     end
 
     if abilityDisabled then
@@ -444,11 +473,30 @@ function Touch.draw(match)
     love.graphics.setColor(onBall and { 0.75, 0.98, 0.84, (down and 0.95 or 0.54) * op } or { 0.68, 0.88, 1.00, (down and 0.95 or 0.56) * op })
     love.graphics.setLineWidth(2)
     love.graphics.circle("line", b.x, b.y, b.r)
-    if b.arrows then
+    if showArrows then
       love.graphics.setColor(0.02, 0.16, 0.08, 0.40 * op)
       love.graphics.setLineWidth(1)
       love.graphics.circle("line", b.x, b.y, b.r - 3)
       drawDirChevrons(b.x, b.y, b.r, Touch.flick[b.id], op)
+    end
+
+    -- Contextual visual feedback pill right above Shoot button during/after swipe gesture
+    if b.id == "shoot" and onBall then
+      local fl = Touch.flick.shoot
+      local gLbl, gCol
+      if fl == "up" then gLbl, gCol = "CHIP SHOT", { 0.35, 0.92, 1.0 }
+      elseif fl == "left" or fl == "right" then gLbl, gCol = "LOW DRIVEN", { 1.0, 0.56, 0.18 }
+      elseif fl == "down" then gLbl, gCol = "CURVED SHOT", { 0.84, 0.45, 1.0 }
+      elseif Touch.gestureToast and Touch.gestureToast.t > 0 then
+        Touch.gestureToast.t = math.max(0, Touch.gestureToast.t - (love.timer and love.timer.getDelta and love.timer.getDelta() or 0.016))
+        gLbl, gCol = Touch.gestureToast.label, Touch.gestureToast.col
+      end
+      if gLbl and gCol then
+        local pw = math.max(76, Pix.width(gLbl, 1.2) + 14)
+        local px, py = math.floor(b.x - pw / 2), math.floor(b.y - b.r - 22)
+        Pix.box(px, py, pw, 15, { 0.05, 0.08, 0.14, 0.92 }, { gCol[1], gCol[2], gCol[3], 1 })
+        Pix.print(gLbl, px, py + 4, 1, { gCol[1], gCol[2], gCol[3], 1 }, "center", pw, true)
+      end
     end
 
     -- Live radial power charge arc on PASS / THROUGH / SHOOT

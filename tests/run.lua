@@ -2891,4 +2891,184 @@ do
     ("arch=%d roofs=%d px=%.1f/%.1f/%.1f"):format(aCnt, rCnt, pxL, pxC, pxR))
 end
 
+-- Mobile Touch Controls: GK Rush simple button + 5-way Shoot contextual gestures & Curved Shot physics
+do
+  local Touch = require("game.touch")
+  Touch.enabled = true
+  Touch.mobile = true
+  local _, btns = Touch.layout(1280, 720)
+  Touch.reset()
+
+  local mT = Match.new(Teams[1], Teams[2], { humans = 1, half = 60, intro = false })
+  mT.phase = "play"
+  local striker = mT:get(1, 10)
+  striker.x, striker.y, striker.dirx, striker.diry = 860, Match.H / 2, 1, 0
+  mT.ctrl = striker
+
+  -- 1. GK Rush off-ball: simple button (no swipe chevrons), tap immediately sets gkRush = true
+  mT.ball.owner = mT:get(2, 10)
+  local gkBtn
+  for _, b in ipairs(btns) do if b.id == "through" then gkBtn = b end end
+  local gkCfgOk = gkBtn and gkBtn.off == "GK RUSH" and gkBtn.offArrows == false
+  Touch.touchpressed("t_gk", gkBtn.x, gkBtn.y, 1280, 720)
+  local inpGK = Touch.consumeInput({}, mT)
+  Touch.touchreleased("t_gk")
+  local gkTapOk = (inpGK.gkRush == true)
+
+  -- 2. Shoot button 5-way gestures on-ball: tap=normal, up=chip, left=low, right=low, down=curve
+  local shootBtn
+  for _, b in ipairs(btns) do if b.id == "shoot" then shootBtn = b end end
+  local function simShootGesture(dx, dy)
+    Touch.reset()
+    mT.ball.owner = striker
+    Touch.touchpressed("t_sh", shootBtn.x, shootBtn.y, 1280, 720)
+    local inpDown = Touch.consumeInput({}, mT)
+    if dx ~= 0 or dy ~= 0 then
+      Touch.touchmoved("t_sh", shootBtn.x + dx, shootBtn.y + dy, 1280, 720)
+    end
+    Touch.touchreleased("t_sh")
+    local inpUp = Touch.consumeInput({}, mT)
+    return inpDown, inpUp
+  end
+
+  local dTap, uTap = simShootGesture(4, -3) -- tiny jitter -> still normal tap, no premature shootPressed
+  local _, uUp     = simShootGesture(0, -shootBtn.r * 1.1)
+  local _, uLeft   = simShootGesture(-shootBtn.r * 1.1, 0)
+  local _, uRight  = simShootGesture(shootBtn.r * 1.1, 0)
+  local _, uDown   = simShootGesture(0, shootBtn.r * 1.1)
+
+  local gestOk = (not dTap.shootPressed) and uTap.shootUp and uTap.shootMode == "normal"
+    and uUp.shootUp and uUp.shootMode == "chip"
+    and uLeft.shootUp and uLeft.shootMode == "low"
+    and uRight.shootUp and uRight.shootMode == "low"
+    and uDown.shootUp and uDown.shootMode == "curve"
+
+  -- 3. Curved shot physics: real Magnus spin (b.spin ~= 0) & curved flight
+  mT.ball.owner = striker
+  striker.x, striker.y, striker.dirx, striker.diry = 820, Match.H / 2 + 40, 1, -0.15
+  mT:shootBall(striker, 0.72, false, "curve")
+  for _ = 1, 10 do mT:update(1/60, {}) end
+  local curveSpinOk = (mT.lastShotMode == "curve") and (math.abs(mT.ball.spin or 0) > 0.3) and ((mT.ball.z or 0) > 0)
+
+  Touch.enabled = false
+  Touch.mobile = false
+  Touch.reset()
+
+  check("touch/shoot-gestures+gkrush: simple GK Rush + 5-way Shoot (tap/up/left/right/down) + curve spin",
+    gkCfgOk and gkTapOk and gestOk and curveSpinOk,
+    ("tap=%s up=%s L=%s R=%s dn=%s spin=%.2f"):format(
+      tostring(uTap.shootMode), tostring(uUp.shootMode), tostring(uLeft.shootMode),
+      tostring(uRight.shootMode), tostring(uDown.shootMode), mT.ball.spin or 0))
+end
+
+-- Training Ground: 7 interactive Tutorial lessons + progress persistence + Free Roam scenarios
+do
+  local Training = require("game.training")
+  local prog = Training.newProgress()
+  Training.saveProgress(prog)
+  local sess = Training.createSession("tutorial", { progress = prog, teamA = Teams[1], teamB = Teams[2] })
+
+  -- Verify all 7 lessons exist, set up cleanly, freeze match clock, and detect genuine actions!
+  local lessonCountOk = (#Training.LESSONS == 7)
+  local clockBefore = sess.match.clock
+
+  -- Lesson 1: Passing -> execute real pass to highlighted receiver
+  Training.startLesson(sess, 1)
+  local l1Passed = false
+  Training.update(sess, 1/60, { mx = 1, my = -0.3, passPressed = true, passDown = true })
+  Training.update(sess, 1/60, { mx = 1, my = -0.3, passUp = true })
+  for _ = 1, 90 do
+    Training.update(sess, 1/60, {})
+    if sess.lessonSuccess then l1Passed = true; break end
+  end
+
+  -- Lesson 2: Shooting -> score a real goal
+  Training.startLesson(sess, 2)
+  sess.match:get(2, 1).y = Match.H / 2 + 80 -- clear corner so deterministic shot scores
+  local l2Passed = false
+  for _ = 1, 14 do
+    Training.update(sess, 1/60, { mx = 1, my = 0, shootDown = true })
+  end
+  Training.update(sess, 1/60, { mx = 1, my = 0, shootUp = true, shootMode = "normal" })
+  for _ = 1, 90 do
+    Training.update(sess, 1/60, {})
+    if sess.lessonSuccess then l2Passed = true; break end
+  end
+
+  -- Lesson 3: Chip Shot -> swipe up on Shoot (shootMode = "chip")
+  Training.startLesson(sess, 3)
+  local l3Passed = false
+  Training.update(sess, 1/60, { mx = 1, my = 0, shootUp = true, shootMode = "chip" })
+  for _ = 1, 100 do
+    Training.update(sess, 1/60, {})
+    if sess.lessonSuccess then l3Passed = true; break end
+  end
+
+  -- Lesson 4: Through Ball -> tap Through into space
+  Training.startLesson(sess, 4)
+  local l4Passed = false
+  for _ = 1, 10 do
+    Training.update(sess, 1/60, { mx = 1, my = -0.3, throughDown = true })
+  end
+  Training.update(sess, 1/60, { mx = 1, my = -0.3, throughUp = true, through = true })
+  for _ = 1, 90 do
+    Training.update(sess, 1/60, {})
+    if sess.lessonSuccess then l4Passed = true; break end
+  end
+
+  -- Lesson 5: Defending -> press & tackle to win possession from AI opponent
+  Training.startLesson(sess, 5)
+  local defP = sess.match:get(1, 4)
+  local oppP = sess.match:get(2, 10)
+  defP.x, defP.y = oppP.x - 14, oppP.y
+  local l5Passed = false
+  for _ = 1, 40 do
+    Training.update(sess, 1/60, { mx = 1, my = 0, sprint = true, tacklePressed = true, shootPressed = true })
+    if sess.lessonSuccess then l5Passed = true; break end
+  end
+
+  -- Lesson 6: Free Kicks -> real setpiece setup & lofted kick over the wall
+  Training.startLesson(sess, 6)
+  local l6SetPiece = (sess.match.phase == "setpiece" and sess.match.setpiece and sess.match.setpiece.kind == "freekick")
+  sess.match:executeSetPiece(1, 0, 380, 225)
+  local l6Passed = false
+  for _ = 1, 70 do
+    Training.update(sess, 1/60, {})
+    if sess.lessonSuccess then l6Passed = true; break end
+  end
+
+  -- Lesson 7: Corners -> real corner setup & delivery into box
+  Training.startLesson(sess, 7)
+  local l7SetPiece = (sess.match.phase == "setpiece" and sess.match.setpiece and sess.match.setpiece.kind == "corner")
+  sess.match:executeSetPiece(-0.35, 0.94, 340, 150)
+  local l7Passed = false
+  for _ = 1, 70 do
+    Training.update(sess, 1/60, {})
+    if sess.lessonSuccess then l7Passed = true; break end
+  end
+
+  local clockFrozen = (sess.match.clock == clockBefore)
+  local allDone = Training.allCompleted(sess.progress) and (Training.completedCount(sess.progress) == 7)
+
+  -- Skip + Free Roam all 7 scenarios + Reset Ball/Positions + zero clock progression
+  local fr = Training.createSession("freeroam", { teamA = Teams[1], teamB = Teams[2] })
+  local scOk = (#Training.SCENARIOS == 7)
+  for _, sc in ipairs(Training.SCENARIOS) do
+    Training.setScenario(fr, sc.id)
+    Training.update(fr, 1/60, {})
+    if fr.scenarioId ~= sc.id then scOk = false end
+  end
+  Training.setScenario(fr, "center")
+  fr.match.ball.x = 100
+  Training.resetBall(fr.match)
+  local resetOk = (fr.match.ball.owner == fr.match.ctrl) and (fr.match.clock == 0)
+
+  check("training/tutorial+freeroam: 7 interactive lessons, progress save, 7 Free Roam scenarios & frozen clock",
+    lessonCountOk and l1Passed and l2Passed and l3Passed and l4Passed and l5Passed
+      and l6SetPiece and l6Passed and l7SetPiece and l7Passed and clockFrozen and allDone and scOk and resetOk,
+    ("L1=%s L2=%s L3=%s L4=%s L5=%s L6=%s L7=%s done=%d"):format(
+      tostring(l1Passed), tostring(l2Passed), tostring(l3Passed), tostring(l4Passed),
+      tostring(l5Passed), tostring(l6Passed), tostring(l7Passed), Training.completedCount(sess.progress)))
+end
+
 os.exit(fails == 0 and 0 or 1)

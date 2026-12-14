@@ -19,6 +19,8 @@ local M        = {
   Broadcast  = require("game.broadcast"),
   Commentary = require("game.commentary"),
   TrophyUI   = require("game.trophy_ui"),
+  Training   = require("game.training"),
+  TrainingUI = require("game.training_ui"),
 }
 local Render   = require("game.render")
 local Color    = require("engine.color")
@@ -240,6 +242,35 @@ local function prepareMatch(m, isKickoff, ability, chosenKits, isLeague, isWC)
     comp.managerMode = isMgr
     comp.simSpeed = 1
     state = "match"
+  end
+  state = "loading"
+end
+
+comp.startTraining = function(mode, lessonIdx)
+  local a = Teams[1]
+  local b = Teams[2]
+  local chosenKits = Kits.select(a, b)
+  local kitA, kitB, gkA, gkB = chosenKits.home, chosenKits.away, chosenKits.gkHome, chosenKits.gkAway
+  actors = { {}, {} }
+  for side, def in ipairs{ { a, kitA, gkA }, { b, kitB, gkB } } do
+    for slot = 1, Match.TEAM_SIZE do
+      local team, kit, gk = def[1], def[2], def[3]
+      local num = (team.squad and team.squad[slot] and team.squad[slot].num) or slot
+      local key = table.concat({ team.id, kit.jersey, kit.jersey2, kit.shorts, kit.socks, kit.jerseyStyle,
+        gk.jersey, gk.jersey2, gk.shorts, gk.socks, slot, num }, "_")
+      queue(key, playerCfg(team, kit, slot, gk), MATCH_ANIMS, function(act) actors[side][slot] = act end)
+    end
+  end
+  afterJobs = function()
+    comp.training = M.Training.createSession(mode, { lessonIdx = lessonIdx, teamA = a, teamB = b })
+    local tm = comp.training.match
+    tm.kitSelection, tm.refereeKit = chosenKits, chosenKits.referee
+    Render.build(tm, 1, "empty_stadium", "sunny", nil)
+    Touch.reset()
+    Touch.highlightBtn = nil
+    cam.x, cam.y, cam.zoom, cam.shakeT, cam.impact = 240, 150, 1, 0, 0
+    paused = false
+    state = "training_play"
   end
   state = "loading"
 end
@@ -624,16 +655,20 @@ function love.keypressed(k)
     if state == "match" then
       if paused then paused = false else paused = true; pauseSel = 1 end
     elseif state == "prematch" then state = "bracket"
+    elseif state == "training_lessons" then state = "training_menu"
+    elseif state == "training_play" then Touch.highlightBtn = nil; Touch.reset(); state = "training_menu"
+    elseif state == "training_menu" or state == "training_done" then Touch.highlightBtn = nil; state = "title"
     elseif state == "title" then love.event.quit()
     else state = "title" end
     return
   end
   local go = (k == "return" or k == "kpenter" or k == "space")
-  if state == "title" and (k == "up" or k == "down") then titleSel = (titleSel - 1 + (k == "down" and 1 or 3)) % 4 + 1
+  if state == "title" and (k == "up" or k == "down") then titleSel = (titleSel - 1 + (k == "down" and 1 or 4)) % 5 + 1
   elseif state == "title" and go then
     if titleSel == 1 then comp.wcSel = 1; state = "worldcup_setup"
     elseif titleSel == 2 then comp.leagueSetupSel = 1; state = "league_setup"
     elseif titleSel == 3 then kickoffStage, comp.contIdx, comp.nationSel = "team", 1, 1; state = "kickoff"
+    elseif titleSel == 4 then state = "training_menu"
     else settingsSel = 1; state = "settings" end
   elseif state == "worldcup_setup" then
     local allN = M.Nations.all()
@@ -1050,6 +1085,19 @@ function love.keypressed(k)
         end
       end
     end
+  elseif state == "training_play" and comp.training then
+    local sess = comp.training
+    if k == "r" then M.Training.resetPositions(sess.match, sess); return end
+    if k == "b" and sess.mode == "freeroam" then M.Training.resetBall(sess.match); return end
+    if k == "tab" and sess.mode == "freeroam" then M.Training.cycleScenario(sess, 1); return end
+    if go and sess.mode == "tutorial" and sess.lessonSuccess then
+      if M.Training.advanceAfterSuccess(sess) then Touch.highlightBtn = nil; state = "training_done" end
+      return
+    end
+    if k == "s" then ev.passPressed = true end
+    if k == "d" then ev.lob = true end
+    if k == "a" then ev.shootPressed = true end
+    if k == "q" or k == "c" then ev.switch = true end
   elseif state == "champion" and go then
     state = comp.trophyNext or "title"
     comp.trophyNext = nil
@@ -1059,9 +1107,9 @@ end
 
 function love.keyreleased(k)
   if state == "devlab" and DevLab.keyreleased then DevLab.keyreleased(k); return end
-  if state == "match" and k == "a" then ev.shootUp = true end
-  if state == "match" and k == "s" then ev.passUp = true end
-  if state == "match" and k == "x" then ev.throughUp = true end
+  if (state == "match" or state == "training_play") and k == "a" then ev.shootUp = true end
+  if (state == "match" or state == "training_play") and k == "s" then ev.passUp = true end
+  if (state == "match" or state == "training_play") and k == "x" then ev.throughUp = true end
 end
 
 function love.focus(f)
@@ -1283,7 +1331,12 @@ function love.touchpressed(id, x, y)
     return
   end
   if not Touch.enabled then return end
-  if state == "match" and not comp.managerMode and not paused and not matchResult and not replay.active and match and match.phase ~= "intro" then
+  if state == "training_play" and comp.training then
+    local sw, sh = love.graphics.getDimensions()
+    local ox, oy, s = canvasRect(VW, VH)
+    if M.TrainingUI.handlePlayTap(x, y, sw, sh, Touch.mobile, ox, oy, s) then return end
+    Touch.touchpressed(id, x, y)
+  elseif state == "match" and not comp.managerMode and not paused and not matchResult and not replay.active and match and match.phase ~= "intro" then
     Touch.touchpressed(id, x, y)
   else
     handleMenuTap(x, y)
@@ -1293,7 +1346,7 @@ end
 function love.touchmoved(id, x, y)
   if state == "devlab" and DevLab.touchmoved then DevLab.touchmoved(id, x, y); return end
   if state == "touch_preview" then TouchPreview.touchmoved(id, x, y); return end
-  if state == "match" and not paused then Touch.touchmoved(id, x, y) end
+  if (state == "match" or state == "training_play") and not paused then Touch.touchmoved(id, x, y) end
 end
 
 function love.touchreleased(id)
@@ -1308,16 +1361,23 @@ function love.mousepressed(x, y, btn)
     if TouchPreview.touchpressed("mouse", x, y) == "exit" then state = prevState or "title" end
     return
   end
+  if state == "training_play" and comp.training and btn == 1 then
+    local sw, sh = love.graphics.getDimensions()
+    local ox, oy, s = canvasRect(VW, VH)
+    if M.TrainingUI.handlePlayTap(x, y, sw, sh, Touch.mobile, ox, oy, s) then return end
+  end
   if Touch.enabled and not Touch.mobile and btn == 1 then
-    if state == "match" and not paused and not matchResult then Touch.touchpressed("mouse", x, y)
+    if (state == "match" or state == "training_play") and not paused and not matchResult then Touch.touchpressed("mouse", x, y)
     else handleMenuTap(x, y) end
+  elseif btn == 1 and (state == "training_menu" or state == "training_lessons" or state == "training_done") then
+    handleMenuTap(x, y)
   end
 end
 
 function love.mousemoved(x, y)
   if state == "devlab" and DevLab.mousemoved then DevLab.mousemoved(x, y); return end
   if state == "touch_preview" and love.mouse.isDown(1) then TouchPreview.touchmoved("mouse", x, y); return end
-  if Touch.enabled and not Touch.mobile and state == "match" and not paused then Touch.touchmoved("mouse", x, y) end
+  if Touch.enabled and not Touch.mobile and (state == "match" or state == "training_play") and not paused then Touch.touchmoved("mouse", x, y) end
 end
 
 function love.mousereleased(x, y, btn)
@@ -1337,6 +1397,43 @@ function love.update(dt)
   if state == "devlab" then DevLab.update(dt); return end
   if state == "touch_preview" then TouchPreview.update(dt); return end
   if state == "boot" or state == "loading" then runJobs(dt); return end
+  if state == "training_play" and comp.training then
+    local sess = comp.training
+    local tm = sess.match
+    local input = {
+      mx = (down("right") and 1 or 0) - (down("left") and 1 or 0),
+      my = (down("down") and 1 or 0) - (down("up") and 1 or 0),
+      sprint = down("lshift", "rshift"),
+      ctrl = down("lctrl", "rctrl"),
+      pressDown = down("s"),
+      passDown = down("s") or ev.passPressed,
+      passPressed = ev.passPressed,
+      passUp = ev.passUp,
+      gkRush = down("x"),
+      shootDown = down("a") or ev.shootPressed,
+      shootPressed = ev.shootPressed,
+      tacklePressed = false,
+      throughDown = down("x"), throughUp = ev.throughUp,
+      pass = ev.pass, lob = ev.lob, through = ev.through,
+      shootUp = ev.shootUp, switch = ev.switch,
+    }
+    ev = {}
+    local wantPause
+    input, wantPause = Touch.consumeInput(input, tm)
+    if wantPause then Touch.highlightBtn = nil; Touch.reset(); state = "training_menu"; return end
+    local lesson = M.Training.currentLesson(sess)
+    Touch.highlightBtn = (lesson and not sess.lessonSuccess) and lesson.highlightBtn or nil
+    M.Training.update(sess, dt, input)
+    Audio.drainMatch(tm, cam.x + VW / 2, cam.y + VH / 2)
+    -- Smooth camera tracking ball + controlled player
+    local fx = tm.ball.x * 0.68 + ((tm.ctrl and tm.ctrl.x) or tm.ball.x) * 0.32
+    local fy = tm.ball.y * 0.68 + ((tm.ctrl and tm.ctrl.y) or tm.ball.y) * 0.32
+    local tx = math.max(-96, math.min(Match.W + 96 - VW, fx - VW / 2))
+    local ty = math.max(-84, math.min(Match.H + 84 - VH, fy - VH / 2))
+    cam.x = cam.x + (tx - cam.x) * math.min(1, dt * 6.5)
+    cam.y = cam.y + (ty - cam.y) * math.min(1, dt * 6.5)
+    return
+  end
   if state ~= "match" or paused then ev = {}; return end
 
   if replay.active then
@@ -1890,26 +1987,29 @@ function love.draw()
       Pix.print("LIVE", UW - 36, 24, 1, { 1, 1, 1, 1 }, "center", 28)
 
       if M.MenuUI.isMobile() then
-        -- Mobile-First Main Menu: 4 large, generously spaced touch cards (no desktop keyboard diagram!)
+        -- Mobile-First Main Menu: 5 large, generously spaced touch cards (including Training Ground!)
         local cards = {
-          { id = "m_wc",  lbl = "WORLD CUP",    sub = "32 / 48 NATIONS", style = "accent",  idx = 1 },
+          { id = "m_wc",  lbl = "WORLD CUP",    sub = "32 / 48 NATIONS",   style = "accent",  idx = 1 },
           { id = "m_lg",  lbl = "WORLD LEAGUE", sub = "8 / 16 / 20 TEAMS", style = "primary", idx = 2 },
-          { id = "m_ko",  lbl = "KICK OFF",     sub = "QUICK MATCH",     style = "default", idx = 3 },
-          { id = "m_set", lbl = "SETTINGS",     sub = "AUDIO & OPTIONS", style = "default", idx = 4 },
+          { id = "m_ko",  lbl = "KICK OFF",     sub = "QUICK MATCH",       style = "default", idx = 3 },
+          { id = "m_tr",  lbl = "TRAINING",     sub = "TUTORIAL & PRACTICE", style = "primary", idx = 4 },
+          { id = "m_set", lbl = "SETTINGS",     sub = "AUDIO & OPTIONS",   style = "default", idx = 5 },
         }
         for i, c in ipairs(cards) do
           local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
-          local bx, by, bw, bh = 18 + col * 198, 114 + row * 56, 190, 48
+          local bw = (i == 5) and 388 or 190
+          local bx = (i == 5) and 18 or (18 + col * 198)
+          local by, bh = 104 + row * 44, 38
           M.MenuUI.button(c.id, bx, by, bw, bh, c.lbl, function()
             titleSel = c.idx; love.keypressed("return")
           end, { style = c.style, scale = 1 })
-          Pix.print(c.sub, bx, by + 33, 1, { 0.80, 0.92, 1, 0.90 }, "center", bw)
+          Pix.print(c.sub, bx, by + 25, 1, { 0.80, 0.92, 1, 0.90 }, "center", bw)
         end
       else
         -- Desktop Classic SNES Arcade Menu + Keycap Controls
         local bob = math.floor(math.sin(tick * 6) * 2)
-        local ys = { 116, 141, 166, 191 }
-        Pix.ballIcon(18, (ys[titleSel] or 116) - 1 + bob, 2)
+        local ys = { 108, 130, 152, 174, 196 }
+        Pix.ballIcon(18, (ys[titleSel] or 108) - 1 + bob, 2)
         Pix.arcadeTitle("WORLD CUP", 44, ys[1], 2, "left", nil,
           titleSel == 1 and { 0.40, 0.82, 1, 1 } or { 0.60, 0.66, 0.76, 1 },
           titleSel == 1 and { 0.12, 0.44, 0.94, 1 } or { 0.18, 0.24, 0.34, 1 })
@@ -1919,11 +2019,14 @@ function love.draw()
         Pix.arcadeTitle("KICK OFF", 44, ys[3], 2, "left", nil,
           titleSel == 3 and { 0.40, 0.94, 0.58, 1 } or { 0.60, 0.66, 0.76, 1 },
           titleSel == 3 and { 0.10, 0.42, 0.22, 1 } or { 0.18, 0.24, 0.34, 1 })
-        Pix.arcadeTitle("SETTINGS", 44, ys[4], 2, "left", nil,
-          titleSel == 4 and { 0.86, 0.70, 1.00, 1 } or { 0.60, 0.66, 0.76, 1 },
-          titleSel == 4 and { 0.38, 0.18, 0.62, 1 } or { 0.18, 0.24, 0.34, 1 })
+        Pix.arcadeTitle("TRAINING", 44, ys[4], 2, "left", nil,
+          titleSel == 4 and { 0.38, 0.98, 0.84, 1 } or { 0.60, 0.66, 0.76, 1 },
+          titleSel == 4 and { 0.06, 0.48, 0.44, 1 } or { 0.18, 0.24, 0.34, 1 })
+        Pix.arcadeTitle("SETTINGS", 44, ys[5], 2, "left", nil,
+          titleSel == 5 and { 0.86, 0.70, 1.00, 1 } or { 0.60, 0.66, 0.76, 1 },
+          titleSel == 5 and { 0.38, 0.18, 0.62, 1 } or { 0.18, 0.24, 0.34, 1 })
         if math.floor(tick * 2) % 2 == 0 then
-          Pix.print("UP/DOWN SELECT  ENTER", 28, 214, 1, { 1, 0.94, 0.30, 1 }, "left", nil, true)
+          Pix.print("UP/DOWN SELECT  ENTER", 28, 220, 1, { 1, 0.94, 0.30, 1 }, "left", nil, true)
         end
 
         Pix.print("CONTROLS", 296, 86, 1, { 0.55, 0.88, 1, 1 }, "center", 116, true)
@@ -2288,6 +2391,53 @@ function love.draw()
     end
     drawHUD()
     if not comp.managerMode and not paused and not matchResult and not replay.active and match.phase ~= "intro" then Touch.draw(match) end
+  elseif state == "training_menu" then
+    drawUiCanvas(function()
+      local prog = M.Training.loadProgress()
+      M.TrainingUI.drawMenu(prog, UW, UH, M.MenuUI,
+        function() comp.startTraining("tutorial", M.Training.nextIncompleteIndex(prog)) end,
+        function() state = "training_lessons" end,
+        function() comp.startTraining("freeroam", 1) end,
+        function() state = "title" end)
+    end)
+  elseif state == "training_lessons" then
+    drawUiCanvas(function()
+      local prog = M.Training.loadProgress()
+      M.TrainingUI.drawLessons(prog, UW, UH, M.MenuUI,
+        function(idx) comp.startTraining("tutorial", idx) end,
+        function() state = "training_menu" end)
+    end)
+  elseif state == "training_done" then
+    drawUiCanvas(function()
+      local prog = M.Training.loadProgress()
+      M.TrainingUI.drawDone(prog, UW, UH, M.MenuUI,
+        function() comp.startTraining("freeroam", 1) end,
+        function() state = "training_lessons" end,
+        function() state = "title" end)
+    end)
+  elseif state == "training_play" and comp.training then
+    local sess = comp.training
+    local tm = sess.match
+    love.graphics.setCanvas(canvas)
+    love.graphics.clear(0.07, 0.09, 0.14)
+    love.graphics.push()
+    love.graphics.translate(-math.floor(cam.x), -math.floor(cam.y))
+    Render.drawWorld(tm, actors, tm.time, cam.x, cam.y, VW, VH)
+    love.graphics.pop()
+    M.TrainingUI.drawOverlay(sess, VW, VH, tick,
+      function() Touch.highlightBtn = nil; Touch.reset(); state = "training_menu" end,
+      function() Touch.highlightBtn = nil; Touch.reset(); state = "training_done" end)
+    love.graphics.setCanvas()
+    love.graphics.clear(0.04, 0.07, 0.13)
+    love.graphics.setColor(1, 1, 1, 1)
+    if Touch.mobile then
+      local sw, sh = love.graphics.getDimensions()
+      love.graphics.draw(canvas, 0, 0, 0, sw / VW, sh / VH)
+    else
+      local ox, oy, s = canvasRect(VW, VH)
+      love.graphics.draw(canvas, ox, oy, 0, s, s)
+    end
+    Touch.draw(tm)
   elseif state == "out" then
     drawUiCanvas(function()
       Pix.ditherBg(UW, UH)
