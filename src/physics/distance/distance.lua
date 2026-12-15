@@ -27,4 +27,14 @@ function Distance.between3D(x1, y1, z1, x2, y2, z2)
   return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
+--- Distance from point P to segment AB, and the clamped projection t in [0, 1].
+function Distance.pointToSegment(px, py, ax, ay, bx, by)
+  local abx, aby = bx - ax, by - ay
+  local ab2 = abx * abx + aby * aby
+  if ab2 < 1e-6 then local ex, ey = px - ax, py - ay; return math.sqrt(ex * ex + ey * ey), 0 end
+  local t = math.max(0, math.min(1, ((px - ax) * abx + (py - ay) * aby) / ab2))
+  local dx, dy = px - (ax + abx * t), py - (ay + aby * t)
+  return math.sqrt(dx * dx + dy * dy), t
+end
+
 return Distance

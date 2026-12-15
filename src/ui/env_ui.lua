@@ -1,7 +1,8 @@
--- game/env_ui.lua — Visual Global Stadium (7), Weather (6) & Venue (6) selection screen with live pixel preview (426x240).
+-- env_ui.lua — MATCH SETUP: stadium, venue (pitch), weather, light (+ length / difficulty / draw rule for
+-- friendlies), live preview of the stadium that will actually render, and a team comparison. 426x240 canvas.
 local Pix    = require("src.ui.pixfont")
 local Env    = require("src.data.environment")
-local MenuUI = require("src.ui.menu_ui")
+local Art    = require("src.presentation.stadium.stadium_art")
 
 local UI = {}
 local UW, UH = 426, 240
@@ -23,11 +24,11 @@ local function getVenueImage(venueId)
   return nil
 end
 
-local function drawMiniScene(x, y, w, h, venueId, weatherId, tick)
+local function drawMiniScene(x, y, w, h, venueId, weatherId, tick, imgOverride)
   local wDef = Env.getWeather(weatherId)
   local kind = wDef.kind or "sunny"
   local inten = wDef.intensity or 1
-  local img = getVenueImage(venueId)
+  local img = imgOverride or getVenueImage(venueId)
   if img then
     local iw, ih = img:getDimensions()
     love.graphics.setColor(1, 1, 1, 1)
@@ -67,67 +68,138 @@ local function drawMiniScene(x, y, w, h, venueId, weatherId, tick)
   love.graphics.rectangle("fill", x, y, w, h)
 end
 
-function UI.draw(weatherIdx, venueIdx, stadiumIdx, section, tick)
-  Pix.ditherBg(UW, UH)
-  Pix.arcadeTitle("STADIUM & WEATHER", 0, 5, 2, "center", UW)
+local Kit     = require("src.ui.kit")
+local T       = require("src.ui.theme")
+local Nations = require("src.data.nations")
+local C = T.col
 
-  local wKey = Env.WEATHER_KEYS[weatherIdx] or "sunny"
-  local vKey = Env.VENUE_KEYS[venueIdx] or "packed_stadium"
-  local sKey = Env.STADIUM_KEYS[stadiumIdx or 7] or "global_crown"
-  local wDef = Env.getWeather(wKey)
-  local vDef = Env.getVenue(vKey)
-  local sDef = Env.getStadium(sKey)
+-- Live preview for stadiums without layered art: the SAME Stadium.build the match runs, drawn as a 1:2 crop
+-- of the main stand + pitch. Rebuilt only when the stadium / venue / weather / time / teams change.
+local live = { key = nil, m = nil }
+local LIGHT_TINT = { day = { 1, 1, 1 }, evening = { 1, 0.86, 0.72 }, night = { 0.62, 0.68, 0.86 } }
+local function livePreview(sKey, vKey, wKey, lKey, a, b)
+  if not (a and b) then return nil end
+  local key = table.concat({ sKey, vKey, wKey, lKey or "day", a.id or 0, b.id or 0 }, "|")
+  if live.key ~= key then
+    if live.m and live.m.static then live.m.static:release() end
+    local Match = require("src.gameplay.match.match")
+    local m = Match.new(a, b, { humans = 0, half = 60, venue = vKey, weather = wKey })
+    local cur = love.graphics.getCanvas()
+    love.graphics.push("all")             -- build switches canvas + transform; keep the UI canvas state
+    love.graphics.setScissor(); love.graphics.origin()   -- the preview box scissor must not clip the bake
+    require("src.presentation.stadium.stadium").build(m, nil, vKey, wKey, sKey, lKey)
+    love.graphics.pop()
+    love.graphics.setCanvas(cur)
+    live.key, live.m = key, m
+  end
+  return live.m
+end
+local function drawLive(m, x, y, w, h, lKey)
+  local S = require("src.presentation.stadium.stadium")
+  local cv = m.static
+  if not cv then return false end
+  local sc = 0.5
+  local cx, cy = S.OX + m.W / 2, S.OY - 10             -- near stand + top of the pitch
+  local q = love.graphics.newQuad(cx - w / sc / 2, cy - h / sc / 2, w / sc, h / sc, cv:getDimensions())
+  local t = LIGHT_TINT[lKey or "day"] or LIGHT_TINT.day
+  love.graphics.setColor(t[1], t[2], t[3], 1)
+  love.graphics.draw(cv, q, x, y, 0, sc, sc)
+  love.graphics.setColor(1, 1, 1, 1)
+  return true
+end
 
-  -- Section 1: Global Stadium Selector Bar (top-left)
-  local sec1 = (section == 1)
-  Pix.print("1. GLOBAL STADIUM (" .. sDef.region .. ")", 12, 24, 1, sec1 and { 1, 0.94, 0.28, 1 } or { 0.68, 0.84, 1, 1 }, "left", 244, true)
-  Pix.box(12, 34, 244, 18, sec1 and { 0.12, 0.28, 0.46, 1 } or { 0.06, 0.09, 0.16, 0.96 }, sec1 and { 1, 0.92, 0.22, 1 } or { 0.26, 0.42, 0.62, 1 })
-  Pix.print(Pix.fit("< " .. sDef.name .. " >", 232, 1, 1), 18, 40, 1, sec1 and { 1, 0.94, 0.30, 1 } or { 0.94, 0.96, 1, 1 }, "center", 232, true)
+-- o = { eyebrow, rows = { {id, label, value}... }, sel, stadiumId, venueId, weatherId, lightId, a, b,
+--       context, onStep(i, dir), onFocus(i), onStart, onBack, onRandom }
+function UI.draw(o)
+  Kit.background()
+  Kit.header(o.eyebrow or "MATCH SETUP", "MATCH SETUP")
+  local mobile = Kit.mobile()
+  local m = T.margin
+  Kit.button("env_random", UW - m - 64, 10, 64, mobile and 20 or 14, "RANDOM", o.onRandom)
 
-  -- Section 2: 6 Weathers (3x2 compact grid)
-  local sec2 = (section == 2)
-  Pix.print("2. WEATHER", 12, 57, 1, sec2 and { 1, 0.94, 0.28, 1 } or { 0.68, 0.84, 1, 1 }, "left", 140, true)
-  for i, wk in ipairs(Env.WEATHER_KEYS) do
-    local wd = Env.WEATHERS[wk]
-    local row, col = math.floor((i - 1) / 3), (i - 1) % 3
-    local cx, cy, cw, ch = 12 + col * 82, 67 + row * 24, 79, 21
-    local picked = (i == weatherIdx)
-    local bdr = (picked and sec2) and { 1, 0.92, 0.22, 1 } or (picked and { 0.30, 0.90, 1, 1 } or { 0.22, 0.34, 0.50, 1 })
-    Pix.box(cx, cy, cw, ch, picked and { 0.12, 0.28, 0.44, 1 } or { 0.06, 0.09, 0.16, 0.95 }, bdr)
-    Pix.print(Pix.fit(wd.name, cw - 6, 1, 1), cx + 3, cy + 7, 1, picked and { 1, 0.94, 0.30, 1 } or { 0.86, 0.92, 1, 1 }, "center", cw - 6, true)
+  local top, bottom = T.headerH + 4, Kit.contentBottom()
+  local lw = 196
+  -- settings rows
+  local rh = mobile and math.min(22, math.floor((bottom - top) / #o.rows)) or 16
+  Kit.panel(m, top, lw, bottom - top)
+  for i, r in ipairs(o.rows) do
+    local y = top + 3 + (i - 1) * rh
+    Kit.stepper("env_" .. r.id, m + 1, y, lw - 2, rh - 1, r.label, r.value, i == o.sel,
+      function() o.onFocus(i); o.onStep(i, -1) end, function() o.onFocus(i); o.onStep(i, 1) end,
+      function() o.onFocus(i) end)
+  end
+  local wDef = Env.getWeather(o.weatherId)
+  local ry = top + 6 + #o.rows * rh
+  if ry + 20 < bottom then
+    Kit.set(C.line); Kit.rect(m + 8, ry, lw - 16, 1)
+    Kit.text("PITCH", m + 8, ry + 5, C.text2)
+    Kit.text(Kit.fit(wDef.short or "", lw - 70), m + 60, ry + 5, C.text)
+    ry = ry + 15
+  end
+  -- match format (read-only for competitions: what will actually be played)
+  local f = o.format
+  if f and ry + 10 < bottom then
+    local Match = require("src.gameplay.match.match")
+    local mins = math.floor((f.halfSecs or 120) / 60)
+    local rule = f.drawRule == "draw" and "DRAW STANDS - NO EXTRA TIME"
+      or (f.drawRule == "pens" and "DRAW: STRAIGHT TO PENALTIES" or "DRAW: EXTRA TIME, THEN PENALTIES")
+    local lines = { { f.title or "MATCH", C.gold }, { ("2 HALVES x %d MIN"):format(mins), C.text },
+      { rule, C.text2 } }
+    if f.diffKey and Match.DIFFICULTIES[f.diffKey] then
+      lines[#lines + 1] = { "LEVEL " .. Match.DIFFICULTIES[f.diffKey].name:upper(), C.muted }
+    end
+    for _, l in ipairs(lines) do
+      if ry + 8 > bottom then break end
+      Kit.text(Kit.fit(l[1], lw - 16), m + 8, ry, l[2])
+      ry = ry + 10
+    end
   end
 
-  -- Section 3: 6 Venues (3x2 illustrated grid)
-  local sec3 = (section == 3)
-  Pix.print("3. VENUE TYPE", 12, 118, 1, sec3 and { 1, 0.94, 0.28, 1 } or { 0.68, 0.84, 1, 1 }, "left", 140, true)
-  for i, vk in ipairs(Env.VENUE_KEYS) do
-    local vd = Env.VENUES[vk]
-    local row, col = math.floor((i - 1) / 3), (i - 1) % 3
-    local cx, cy, cw, ch = 12 + col * 82, 128 + row * 45, 79, 42
-    local picked = (i == venueIdx)
-    local bdr = (picked and sec3) and { 1, 0.92, 0.22, 1 } or (picked and { 0.30, 0.90, 1, 1 } or { 0.22, 0.34, 0.50, 1 })
-    Pix.box(cx, cy, cw, ch, picked and { 0.12, 0.26, 0.42, 1 } or { 0.06, 0.09, 0.16, 0.95 }, bdr)
-    drawMiniScene(cx + 3, cy + 3, cw - 6, 24, vk, wKey, tick)
-    Pix.print(vd.short, cx, cy + 30, 1, picked and { 1, 0.94, 0.30, 1 } or { 0.88, 0.94, 1, 1 }, "center", cw, true)
+  -- preview + facts
+  local px, pw = m + lw + 8, UW - 2 * m - lw - 8
+  local ph = math.floor(pw * 240 / 426)   -- image aspect; shown cropped to `shown` rows
+  local shown = math.min(ph, 90)
+  local sKey, vKey, lKey = o.stadiumId, o.venueId, o.lightId or "day"
+  local pro = Art.applies(sKey, vKey)
+  local prev = pro and Art.image(Art.previewPath(sKey, lKey)) or nil
+  love.graphics.setScissor(px, top, pw, shown)
+  local lm = (not pro) and livePreview(sKey, vKey, o.weatherId, lKey, o.a, o.b)
+  if not (lm and drawLive(lm, px, top, pw, shown, lKey)) then
+    drawMiniScene(px, top - math.floor((ph - shown) / 3), pw, ph, vKey, o.weatherId, love.timer.getTime(), prev)
+  end
+  love.graphics.setScissor()
+  Kit.set(C.line); Kit.outline(px, top, pw, shown)
+  local sDef, vDef = Env.getStadium(sKey), Env.getVenue(vKey)
+  local y = top + shown + 5
+  local isStadiumVenue = vKey == "packed_stadium" or vKey == "empty_stadium"
+  Kit.text(Kit.fit(isStadiumVenue and sDef.name or vDef.name, pw), px, y, C.text)
+  local cap = tostring(sDef.capacity or 0):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+  local crowd = vDef.crowdReactions and ((vDef.crowdGain or 0) >= 0.8 and "FULL CROWD" or "LOCAL CROWD") or "NO CROWD"
+  local line2 = isStadiumVenue and (cap .. " SEATS  -  " .. crowd) or ((vDef.short or "") .. " GROUND  -  " .. crowd)
+  Kit.text(Kit.fit(line2, pw), px, y + 10, C.text2)
+  Kit.text(Kit.fit(isStadiumVenue and (sDef.arch or "") or "NO STANDS", pw), px, y + 20, C.muted)
+
+  -- team comparison
+  local a, b = o.a, o.b
+  local cy = y + 32
+  if a and b and cy + 30 <= bottom then
+    Kit.panel(px, cy, pw, bottom - cy)
+    Nations.drawFlag(a, px + 6, cy + 6, 18, 12)
+    Kit.text(a.short or "", px + 28, cy + 8, C.gold)
+    Nations.drawFlag(b, px + pw - 24, cy + 6, 18, 12)
+    Kit.text(b.short or "", px + pw - 64, cy + 8, C.text, "right", 36)
+    Kit.text("VS", px, cy + 8, C.muted, "center", pw)
+    local ra, rb = a.ratings or {}, b.ratings or {}
+    local yy = cy + 22
+    for _, k in ipairs({ { "OVR", "ovr" }, { "ATT", "att" }, { "DEF", "def" } }) do
+      if yy + 8 > bottom - 2 then break end
+      Kit.compareRow(px + 6, yy, pw - 12, k[1], ra[k[2]] or 0, rb[k[2]] or 0)
+      yy = yy + 10
+    end
   end
 
-  -- Right column: Combined Live Match Preview
-  local px, py, pw, ph = 264, 24, 152, 192
-  Pix.box(px, py, pw, ph, { 0.06, 0.10, 0.17, 0.98 }, { 0.34, 0.78, 0.96, 1 })
-  Pix.print("MATCH PREVIEW", px, py + 6, 1, { 0.45, 0.92, 1, 1 }, "center", pw, true)
-  drawMiniScene(px + 6, py + 18, pw - 12, 74, vKey, wKey, tick)
-  Pix.box(px + 6, py + 18, pw - 12, 74, { 0, 0, 0, 0 }, { 0.30, 0.48, 0.70, 1 })
-
-  Pix.print(Pix.fit(sDef.name, pw - 12, 1, 1), px + 6, py + 97, 1, { 1, 0.94, 0.30, 1 }, "center", pw - 12, true)
-  Pix.print(Pix.fit(vDef.name, pw - 12, 1, 1), px + 6, py + 109, 1, { 0.86, 0.94, 1, 1 }, "center", pw - 12, true)
-  Pix.print(wDef.name .. " · " .. wDef.short, px + 6, py + 122, 1, { 0.52, 0.94, 1, 1 }, "center", pw - 12, true)
-  local crowdLbl = vDef.crowdReactions and (vDef.crowdGain >= 0.8 and "FULL CROWD" or "LOCAL CROWD") or "QUIET / NO CROWD"
-  Pix.print(crowdLbl, px + 6, py + 135, 1, { 0.72, 0.92, 0.76, 1 }, "center", pw - 12)
-  Pix.printWrapped(wDef.desc, px + 8, py + 149, 1, { 0.84, 0.90, 0.98, 1 }, "center", pw - 16, 4, true)
-
-  MenuUI.navBar("UP/DN:SECTION  L/R:PICK  ENTER:CONFIRM  ESC:BACK",
-    "< BACK", function() love.keypressed("escape") end,
-    "CONFIRM >", function() love.keypressed("return") end)
+  Kit.footer({ { "UP/DOWN", "SETTING" }, { "LEFT/RIGHT", "CHANGE" }, { "R", "RANDOM" } },
+    { "BACK", o.onBack }, { o.startLabel or "START MATCH", o.onStart })
 end
 
 return UI

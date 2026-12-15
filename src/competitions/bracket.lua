@@ -4,7 +4,7 @@ B.__index = B
 B.ROUND_NAMES_8 = { "QUARTER-FINALS", "SEMI-FINALS", "FINAL" }
 B.ROUND_NAMES_4 = { "SEMI-FINALS", "FINAL" }
 B.ROUND_NAMES   = B.ROUND_NAMES_8
-B.PRESET_NAMES  = { "NEPAL CUP", "HIMALAYA SHIELD", "SUPER CUP", "EVEREST TROPHY" }
+B.PRESET_NAMES  = { "CHAMPIONS CUP", "CONTINENTAL SHIELD", "SUPER CUP", "GLOBAL TROPHY" }
 
 local SAVE_FILE = "tournament_save.lua"
 
@@ -54,7 +54,7 @@ function B.new(teams, user, opts)
     user = user,
     round = 1,
     teamCount = teamCount,
-    title = opts.name or "NEPAL CUP",
+    title = opts.name or "CHAMPIONS CUP",
     halfSecs = opts.halfSecs or 120,
     extraTime = (opts.extraTime ~= false), -- true -> et_pens, false -> direct pens
     difficulty = opts.difficulty or "normal",
@@ -171,7 +171,7 @@ function B.deserialize(data, allTeams)
     user = user,
     round = data.round or 1,
     teamCount = data.teamCount or 8,
-    title = data.title or "NEPAL CUP",
+    title = data.title or "CHAMPIONS CUP",
     halfSecs = data.halfSecs or 120,
     extraTime = (data.extraTime ~= false),
     difficulty = data.difficulty or "normal",

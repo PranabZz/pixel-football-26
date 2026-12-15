@@ -123,7 +123,7 @@ function Crowd.profile(match)
   local chantRate = (comp == "worldcup") and 1.35 or ((comp == "friendly") and 0.55 or 1.00)
 
   local isEmpty = (venueId == "empty_stadium") or ((vDef.crowdGain or 1) <= 0.08)
-  local isSmall = (venueId == "mountain_ground" or venueId == "basantapur_street" or venueId == "backyard")
+  local isSmall = (venueId == "mountain" or venueId == "backyard")
   local venueGain = isEmpty and 0.04 or (vDef.crowdGain or 1.0)
   if isSmall then chantRate = chantRate * 0.35 end
   if isEmpty then chantRate = 0 end

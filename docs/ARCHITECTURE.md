@@ -15,7 +15,7 @@ PIXEL FOOTBALL 26 separates **headless simulation**, **rendering**, **UI/present
 |---|---|---|
 | **Core Simulation** | `game/match.lua`, `game/ball_physics.lua`, `game/shooting.lua`, `game/offside.lua`, `game/ai.lua`, `game/attributes.lua` | 11v11 physics, movement, passing, shooting, offside, fouls, cards, set pieces, shootouts, AI |
 | **Competitions** | `game/worldcup.lua`, `game/league.lua`, `game/bracket.lua`, `game/training.lua` | Tournament brackets, group standings, FIFA H2H tiebreaks, schedules, persistence, Training Ground |
-| **Data** | `game/nations.lua`, `game/teams.lua`, `game/kits.lua`, `game/environment.lua` | 64+ national teams, clubs, automatic kit contrast, 6 weathers, 6 venues, 7 global stadiums |
+| **Data** | `src/data/nations.lua`, `src/data/kits.lua`, `src/data/environment.lua` | 64 national teams, automatic kit contrast, 6 weathers, 5 venues, 7 global stadiums |
 | **World Rendering** | `game/render.lua`, `game/stadium.lua`, `game/stadium25d.lua`, `engine/*` | Procedural pixel sprites, 2.5D layered stadiums, animated crowds, weather FX, confetti, training cones |
 | **Presentation & UI** | `game/hud.lua`, `game/brand.lua`, `game/broadcast.lua`, `game/menu_ui.lua`, `game/world_ui.lua`, `game/league_ui.lua`, `game/training_ui.lua`, `game/trophy_ui.lua`, `game/pixfont.lua` | Broadcast overlays, vector logos, cover-cropped backdrops, mobile-first touch menus |
 | **Input & Replays** | `game/touch.lua`, `game/touch_preview.lua`, `game/replay.lua` | Virtual joystick, contextual Shoot gestures, GK Rush, rolling replay buffer |

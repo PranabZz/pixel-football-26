@@ -35,7 +35,7 @@ S25.CONFIGS = {
     hasUpperDeck = true, hasPressBox = false, hasEndStands = true,
   },
   asia_dome = {
-    id = "asia_dome", name = "HIMALAYA NATIONAL BOWL", archType = "arched_dome",
+    id = "asia_dome", name = "SKYLINE NATIONAL BOWL", archType = "arched_dome",
     tiers = 2, standDepth = 78, roofStyle = "sweeping_arch", roofOverhang = 26,
     lights = true, lightTowers = 4, crowdDensity = 0.90,
     concrete = { 0.14, 0.18, 0.26 }, riser = { 0.09, 0.12, 0.19 }, roofCol = { 0.08, 0.12, 0.20 },
@@ -347,21 +347,14 @@ function S25.drawBackAndCrowd(match, time, camX, camY, vw, vh)
     love.graphics.polygon("fill", cp[1], cp[2] - 12, cp[1] + 6, cp[2] - 10 + wave, cp[1], cp[2] - 8)
   end
 
-  -- Mountain Ground: rippling alpine prayer flags
+  -- Mountain Ground: open-air, no stands (scenery comes from the venue backdrop)
   if venue == "mountain" then
-    local pCols = { {0.18,0.45,0.92,1}, {0.96,0.96,0.96,1}, {0.86,0.16,0.20,1}, {0.14,0.68,0.28,1}, {0.96,0.82,0.16,1} }
-    for fx = math.max(-20, x0), math.min(W + 16, x1), 14 do
-      local sag = math.floor(math.sin((fx % 140) / 140 * math.pi) * 4)
-      local flutter = math.floor(math.sin(time * (windSpd + 2) + fx * 0.08) * 1.8)
-      love.graphics.setColor(pCols[(math.floor(fx / 14) % #pCols) + 1])
-      love.graphics.rectangle("fill", fx, -44 + sag + flutter, 9, 6)
-    end
     love.graphics.setColor(1, 1, 1, 1)
     return
   end
 
-  -- Non-stadium informal venues (street / backyard) keep their bespoke venue art cleanly
-  if venue == "basantapur" or venue == "backyard" then
+  -- Non-stadium informal venue (backyard) keep their bespoke venue art cleanly
+  if venue == "backyard" then
     love.graphics.setColor(1, 1, 1, 1)
     return
   end

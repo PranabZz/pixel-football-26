@@ -3,7 +3,7 @@
 -- Or toggle from in-game at any time with F10 (or F1 -> F10).
 -- Tabs:  [1] PLAYERS   [2] STADIUM   [3] BALL   [4] DRILLS   [5] HUD/MGMT   [6] TRAINING
 local E       = require("engine")
-local Teams   = require("src.data.teams")
+local Teams   = require("src.data.nations").all() -- national teams
 local Match   = require("src.gameplay.match.match")
 local Stadium = require("src.presentation.stadium.stadium")
 local Render  = require("src.presentation.rendering.render")
@@ -950,7 +950,7 @@ local function drawHudMgmtTab(sw, sh)
     Hud.drawMgmt(Teams[s.hudHome], m, fonts, 48)
     love.graphics.setFont(fonts.s)
     love.graphics.setColor(1, 0.92, 0.25, 0.95)
-    love.graphics.printf("Press M to switch to Nepali TV Broadcast HUD   ·   H: change club", sw - 460, sh - 32, 432, "right")
+    love.graphics.printf("Press M to switch to the TV Broadcast HUD   ·   H: change club", sw - 460, sh - 32, 432, "right")
   else
     -- Full broadcast HUD preview over the stadium
     local cv = m.static
@@ -999,7 +999,7 @@ local function drawTrainingTab(sw, sh)
   love.graphics.pop()
   love.graphics.setScissor()
 
-  -- Live Nepali TV Broadcast HUD + Training Mode info pill
+  -- Live TV Broadcast HUD + Training Mode info pill
   Hud.drawBroadcast(m, fonts, 48)
   love.graphics.setColor(0, 0, 0, 0.78)
   love.graphics.rectangle("fill", sw/2 - 250, 56, 500, 52, 8, 8)

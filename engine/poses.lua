@@ -107,6 +107,44 @@ S.common = {
 ---------------------------------------------------------------- FOOTBALL / SOCCER  (no ball: it's its own entity, use the anchors)
 S.football = {
   dribble = G(8, runFn(4.2, 3.0, 2.4), { fps = 10 }),
+  -- Skill moves: 5 frames at 10 fps (0.5 s); the game scales time to the move's length.
+  -- The ball is NOT drawn here: skill_moves.lua steers the real ball to these foot positions.
+  skill_stepover = K(5, {
+    { legF={4,8}, armF={3,4}, armB={-4,4} },
+    { hip={0,0}, legF={7,6}, legB={-2,9}, armF={4,3}, armB={-5,3}, wide=1 },
+    { hip={1,0}, legF={4,4}, legB={-2,9}, armF={5,2}, armB={-5,4}, wide=2 },
+    { hip={1,0}, chest={2,-6}, legF={-1,8}, legB={-3,9}, armF={4,4}, armB={-4,3}, wide=1 },
+    { legF={4,9}, legB={-3,9}, armF={3,5}, armB={-3,5} } }, { fps = 10 }),
+  skill_feint = K(5, {
+    { hip={-1,1}, chest={-2,-6}, legB={-4,9}, armF={2,4}, armB={-5,4} },
+    { hip={-1,1}, chest={-3,-5}, head={-1,-5}, legF={1,9}, legB={-5,8}, armF={3,3}, armB={-6,3}, wide=1 },
+    { hip={1,0}, chest={2,-6}, legF={5,8}, legB={-2,9}, armF={-3,4}, armB={4,3} },
+    { hip={1,0}, chest={3,-5}, head={1,-5}, legF={6,8}, legB={-3,9}, armF={-4,3}, armB={5,3}, wide=1 },
+    { legF={4,9}, legB={-3,9} } }, { fps = 10 }),
+  skill_roll = K(5, {
+    { legF={5,7}, armF={3,4}, armB={-4,4} },
+    { legF={5,6}, legB={-2,9}, armF={4,3}, armB={-5,4}, wide=2 },
+    { legF={4,6}, legB={-1,9}, armF={4,3}, armB={-5,4}, wide=3 },
+    { legF={4,7}, legB={-2,9}, armF={3,4}, armB={-4,4}, wide=2 },
+    { legF={3,9}, legB={-2,9} } }, { fps = 10 }),
+  skill_dragback = K(5, {
+    { chest={1,-6}, legF={6,7}, armF={3,4}, armB={-4,4} },
+    { chest={0,-6}, legF={6,5}, legB={-2,9}, armF={4,3}, armB={-4,3} },
+    { chest={-1,-6}, legF={1,6}, legB={-2,9}, armF={4,4}, armB={-3,4} },
+    { hip={-1,0}, chest={-2,-6}, legF={-3,8}, legB={-1,9}, armF={4,4}, armB={-4,3} },
+    { legF={2,9}, legB={-2,9} } }, { fps = 10 }),
+  skill_turn = K(5, {
+    { hip={0,2}, chest={1,-5}, legF={4,7}, legB={-3,8}, armF={3,3}, armB={-3,3} },
+    { hip={0,2}, chest={-2,-5}, head={-1,-5}, legF={-2,7}, legB={-3,7}, armF={4,2}, armB={-4,3}, wide=2 },
+    { hip={0,2}, chest={-2,-5}, head={-1,-5}, legF={-4,7}, legB={2,8}, armF={4,2}, armB={-4,2}, wide=2 },
+    { hip={0,1}, chest={2,-5}, legF={3,8}, legB={-2,8}, armF={-3,4}, armB={3,4} },
+    { legF={3,9}, legB={-3,9} } }, { fps = 10 }),
+  skill_knock = K(5, {
+    { legF={-2,8}, legB={2,9}, armF={-3,4}, armB={3,4} },
+    { chest={1,-6}, legF={6,7}, legB={-2,9}, armF={-4,3}, armB={4,3} },
+    { chest={2,-6}, legF={5,8}, legB={-4,8}, armF={-4,3}, armB={5,2} },
+    { chest={2,-6}, legF={1,9}, legB={-5,7}, armF={3,3}, armB={-4,4} },
+    { chest={2,-6}, legF={5,7}, legB={-3,9}, armF={-4,3}, armB={4,3} } }, { fps = 10 }),
   pass = K(6, {
     { hip={0,0}, chest={1,-6}, legF={-3,8}, legB={0,9}, armF={3,3}, armB={-3,4} },
     { hip={1,0}, chest={1,-6}, legF={5,8}, legB={-1,9}, armF={-2,4}, armB={3,3}, wide=1 },

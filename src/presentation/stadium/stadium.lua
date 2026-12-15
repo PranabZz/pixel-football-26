@@ -3,6 +3,7 @@
 -- To add a stadium look: append a theme to S.themes. Home team (side 1) picks the theme.
 local Match = require("src.gameplay.match.match")
 local Env   = require("src.data.environment")
+local Art   = require("src.presentation.stadium.stadium_art")
 local W, H, GOAL_HALF, GOAL_H, GOAL_D = Match.W, Match.H, Match.GOAL_HALF, Match.GOAL_H, Match.GOAL_D
 local S = { OX = 150, OY = 150 }          -- world (0,0) sits at (OX,OY) inside the static canvas
 local OX, OY = S.OX, S.OY
@@ -473,7 +474,7 @@ local function drawPine(x, y, snow)
   love.graphics.polygon("fill", x - 4, y - 12, x + 4, y - 12, x, y - 20)
 end
 
--- Nepal Mountain Football Ground surround (Himalayan peaks, terraced hills, pine trees, prayer flags)
+-- Mountain Football Ground surround (alpine peaks, grassy slopes, pine trees)
 local function buildMountainSurround(weather)
   local snow = (weather == "snow")
   local rain = (weather == "rainy")
@@ -481,11 +482,11 @@ local function buildMountainSurround(weather)
   local hillCol = snow and { 0.72, 0.78, 0.84, 1 } or (rain and { 0.16, 0.30, 0.20, 1 } or { 0.22, 0.42, 0.22, 1 })
   love.graphics.setColor(hillCol)
   love.graphics.rectangle("fill", -OX, -OY, W + 2*OX, H + 2*OY)
-  -- North sky strip + majestic Himalayan mountain range
+  -- North sky strip + mountain range
   local skyCol = snow and { 0.64, 0.74, 0.86, 1 } or (rain and { 0.22, 0.28, 0.36, 1 } or { 0.36, 0.66, 0.92, 1 })
   love.graphics.setColor(skyCol)
   love.graphics.rectangle("fill", -OX, -OY, W + 2*OX, 94)
-  -- Distant Himalayan peaks with crisp snow caps
+  -- Distant peaks with crisp snow caps
   for px = -120, W + 140, 110 do
     local ph = 48 + ((px * 13) % 28)
     love.graphics.setColor(0.32, 0.38, 0.48, 1)
@@ -493,7 +494,7 @@ local function buildMountainSurround(weather)
     love.graphics.setColor(0.92, 0.96, 1.00, 1)
     love.graphics.polygon("fill", px - 26, -56 - ph * 0.56, px + 26, -56 - ph * 0.56, px, -56 - ph)
   end
-  -- Foreground green/snowy terraced hills along North & South
+  -- Foreground green/snowy slopes along North & South
   love.graphics.setColor(snow and { 0.78, 0.84, 0.90, 1 } or { 0.20, 0.48, 0.24, 1 })
   love.graphics.rectangle("fill", -OX, -62, W + 2*OX, 28)
   love.graphics.setColor(snow and { 0.66, 0.72, 0.80, 1 } or { 0.16, 0.38, 0.19, 1 })
@@ -501,15 +502,6 @@ local function buildMountainSurround(weather)
   -- Dirt/gravel mountain path apron around the pitch
   love.graphics.setColor(snow and { 0.76, 0.80, 0.86, 1 } or (rain and { 0.34, 0.28, 0.22, 1 } or { 0.54, 0.44, 0.32, 1 }))
   love.graphics.rectangle("fill", -34, -34, W + 68, H + 68)
-  -- Colorful Nepali / Himalayan prayer flags (lungta) strung across North touchline!
-  local pCols = { {0.18,0.45,0.92,1}, {0.96,0.96,0.96,1}, {0.86,0.16,0.20,1}, {0.14,0.68,0.28,1}, {0.96,0.82,0.16,1} }
-  love.graphics.setColor(0.28, 0.22, 0.16, 1)
-  love.graphics.line(-24, -44, W + 24, -44)
-  for fx = -20, W + 16, 14 do
-    local sag = math.floor(math.sin((fx % 140) / 140 * math.pi) * 4)
-    love.graphics.setColor(pCols[(math.floor(fx / 14) % #pCols) + 1])
-    love.graphics.rectangle("fill", fx, -44 + sag, 9, 7)
-  end
   -- Pine trees framing the ground
   for tx = -90, W + 90, 64 do
     drawPine(tx, -42, snow)
@@ -518,55 +510,6 @@ local function buildMountainSurround(weather)
   for ty = 10, H - 10, 72 do
     drawPine(-64, ty, snow)
     drawPine(W + 64, ty, snow)
-  end
-end
-
--- Basantapur Street Football (Kathmandu Newari terracotta brick & pagoda architecture)
-local function buildBasantapurSurround(weather)
-  local snow = (weather == "snow")
-  local rain = (weather == "rainy")
-  -- Warm Newari terracotta brick Durbar Square paving
-  local bA = snow and { 0.66, 0.62, 0.60, 1 } or (rain and { 0.38, 0.20, 0.15, 1 } or { 0.56, 0.28, 0.20, 1 })
-  local bB = snow and { 0.72, 0.68, 0.66, 1 } or (rain and { 0.32, 0.16, 0.12, 1 } or { 0.48, 0.23, 0.16, 1 })
-  love.graphics.setColor(bA)
-  love.graphics.rectangle("fill", -OX, -OY, W + 2*OX, H + 2*OY)
-  -- Crisp brick paving grid around the pitch
-  love.graphics.setColor(bB)
-  for by = -OY, H + OY, 12 do
-    for bx = -OX + ((by / 12) % 2) * 10, W + OX, 20 do
-      love.graphics.rectangle("fill", bx, by, 18, 10)
-    end
-  end
-  -- North traditional Newari Pagoda temple facades & carved dark-wood balconies
-  for px = -40, W + 20, 160 do
-    -- Terracotta temple brick wall
-    love.graphics.setColor(0.52, 0.18, 0.14, 1)
-    love.graphics.rectangle("fill", px, -110, 128, 72)
-    -- Tiered Newari pagoda roofs (sloped dark terracotta + golden ridge)
-    love.graphics.setColor(snow and { 0.86, 0.90, 0.94, 1 } or { 0.26, 0.12, 0.10, 1 })
-    love.graphics.polygon("fill", px - 12, -82, px + 140, -82, px + 126, -100, px + 2, -100)
-    love.graphics.polygon("fill", px + 8, -102, px + 120, -102, px + 104, -120, px + 24, -120)
-    -- Golden gajur pinnacle
-    love.graphics.setColor(0.96, 0.80, 0.18, 1)
-    love.graphics.rectangle("fill", px + 62, -128, 4, 8)
-    -- Carved dark-wood Newari lattice windows (ankhijhyal)
-    love.graphics.setColor(0.18, 0.10, 0.06, 1)
-    for wx = px + 16, px + 100, 32 do
-      love.graphics.rectangle("fill", wx, -72, 18, 22)
-      love.graphics.setColor(0.72, 0.48, 0.22, 0.7)
-      love.graphics.rectangle("line", wx + 2, -70, 14, 18)
-      love.graphics.setColor(0.18, 0.10, 0.06, 1)
-    end
-  end
-  -- Side stone plinths / steps on West, East & South
-  love.graphics.setColor(0.42, 0.38, 0.34, 1)
-  love.graphics.rectangle("fill", -52, -32, 16, H + 64)
-  love.graphics.rectangle("fill", W + 36, -32, 16, H + 64)
-  love.graphics.rectangle("fill", -36, H + 34, W + 72, 18)
-  -- Marigold & crimson street bunting along South edge
-  for bx = -20, W + 10, 18 do
-    love.graphics.setColor((bx % 36 == 0) and { 0.98, 0.62, 0.08, 1 } or { 0.86, 0.12, 0.22, 1 })
-    love.graphics.rectangle("fill", bx, H + 28, 10, 5)
   end
 end
 
@@ -611,7 +554,7 @@ local function buildBackyardSurround(weather)
 end
 
 -- match.static = canvas. themeIndex, venueId, weatherId, stadiumId all optional (backward-compatible).
-function S.build(match, themeIndex, venueId, weatherId, stadiumId)
+function S.build(match, themeIndex, venueId, weatherId, stadiumId, lighting)
   local stDef = Env.getStadium(stadiumId or match.stadiumId)
   match.stadiumId = stDef.id
   match.themeIndex = themeIndex or match.themeIndex or stDef.themeIdx or S.themeFor(match.teams[1])
@@ -645,8 +588,6 @@ function S.build(match, themeIndex, venueId, weatherId, stadiumId)
     standVEmpty(th, W + 36, -36, W + 104, H + 36)
   elseif venue == "mountain" then
     buildMountainSurround(weather)
-  elseif venue == "basantapur" then
-    buildBasantapurSurround(weather)
   elseif venue == "backyard" then
     buildBackyardSurround(weather)
   elseif venue == "community" then
@@ -734,10 +675,7 @@ function S.build(match, themeIndex, venueId, weatherId, stadiumId)
 
   -- Pitch surface colors adapted to Global Stadium + Venue + 6 Weathers!
   local turfA, turfB
-  if venue == "basantapur" then
-    turfA = (wKind == "snow") and { 0.82, 0.86, 0.90, 1 } or ((wKind == "rain") and { 0.42, 0.26, 0.21, 1 } or { 0.62, 0.38, 0.30, 1 })
-    turfB = (wKind == "snow") and { 0.76, 0.82, 0.88, 1 } or ((wKind == "rain") and { 0.38, 0.23, 0.18, 1 } or { 0.56, 0.34, 0.26, 1 })
-  elseif wKind == "snow" then
+  if wKind == "snow" then
     turfA = (wDef.intensity < 0.7) and { 0.68, 0.80, 0.78, 1 } or { 0.86, 0.91, 0.95, 1 }
     turfB = (wDef.intensity < 0.7) and { 0.62, 0.74, 0.73, 1 } or { 0.80, 0.86, 0.92, 1 }
   elseif wKind == "rain" then
@@ -865,6 +803,13 @@ function S.build(match, themeIndex, venueId, weatherId, stadiumId)
   -- Goals are drawn live via S.drawGoalsBack(match.net) and S.drawGoalsFront(match.net) so nets ripple on impact!
 
   if isProStadium and th.lights then floodlights() end
+
+  -- Generated image stadium (tools/generate_stadium_art.py): bake layers + build the living crowd.
+  match.stadiumArt = nil
+  match.lighting = lighting or match.lighting or "day"
+  if Art.applies(stDef.id, venue) and Art.bakeStatic(match, stDef.id, wKind, turfA) then
+    Art.build(match, stDef.id, venue, match.lighting, require("src.presentation.stadium.stadium25d").quality)
+  end
 
   love.graphics.setCanvas(); love.graphics.setColor(1, 1, 1, 1)
   match.static = cv

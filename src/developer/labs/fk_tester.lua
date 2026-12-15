@@ -3,7 +3,7 @@
 -- Uses the EXACT real Match:startSetPiece / AI.setupFreeKick / AI.updateFreeKickMovement code.
 local Match   = require("src.gameplay.match.match")
 local AI      = require("src.ai.core.player_ai")
-local Teams   = require("src.data.teams")
+local Teams   = require("src.data.nations").all() -- national teams
 local Stadium = require("src.presentation.stadium.stadium")
 local Render  = require("src.presentation.rendering.render")
 local Touch   = require("src.input.mobile.touch")

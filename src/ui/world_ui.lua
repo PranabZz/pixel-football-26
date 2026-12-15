@@ -3,6 +3,7 @@ local Pix     = require("src.ui.pixfont")
 local Match   = require("src.gameplay.match.match")
 local Nations = require("src.data.nations")
 local MenuUI  = require("src.ui.menu_ui")
+local SquadUI = require("src.ui.squad_ui")
 
 local UI = {}
 local UW, UH = 426, 240
@@ -15,7 +16,6 @@ UI.CONT_TABS = {
   { id = "Africa",        lbl = "AFR" },
   { id = "North America", lbl = "NAM" },
   { id = "Oceania",       lbl = "OCE" },
-  { id = "Clubs",         lbl = "CLUB" },
 }
 
 local function halfLabel(idx)
@@ -24,7 +24,8 @@ local function halfLabel(idx)
 end
 
 ---------------------------------------------------------------- Global Nation / Club Picker
-function UI.drawNationPicker(title, contIdx, list, selIdx, footer)
+-- compareWith: when picking an opponent, the user's team (strip shows a head-to-head).
+function UI.drawNationPicker(title, contIdx, list, selIdx, footer, compareWith)
   Pix.ditherBg(UW, UH)
   Pix.arcadeTitle(title or "SELECT NATION", 0, 5, 2, "center", UW)
 
@@ -57,8 +58,7 @@ function UI.drawNationPicker(title, contIdx, list, selIdx, footer)
       Nations.drawFlag(t, x + 5, y + 6, 22, 14)
       Pix.print(t.short, x + 31, y + 9, 1, act and { 1, 0.94, 0.30, 1 } or { 0.94, 0.96, 1, 1 }, "left", 40, true)
       Pix.print(Pix.fit(t.name:upper(), cw - 10, 1, 1), x + 5, y + 24, 1, { 0.86, 0.94, 1, 1 }, "left", cw - 10)
-      local stars = math.floor(((t.rating.spd or 3) + (t.rating.sht or 3) + (t.rating.def or 3)) / 3 + 0.5)
-      Pix.print(string.rep("*", stars), x + cw - 34, y + 9, 1, { 1, 0.86, 0.22, 1 }, "right", 29)
+      if t.ratings then SquadUI.badge(x + cw - 27, y + 6, t.ratings.ovr) end -- computed from the squad
     end
   end
 
@@ -68,11 +68,15 @@ function UI.drawNationPicker(title, contIdx, list, selIdx, footer)
     local tac = (Match.TACTICS[st.tactic] and Match.TACTICS[st.tactic].name or "Counter"):upper()
     Pix.box(10, 188, UW - 20, 28, { 0.05, 0.09, 0.16, 0.98 }, { 0.28, 0.78, 0.96, 1 })
     Nations.drawFlag(st, 16, 194, 24, 16)
-    Pix.print(Pix.fit(st.name:upper(), 190, 1, 1), 46, 193, 1, { 1, 0.94, 0.28, 1 }, "left", 190, true)
-    Pix.print(tac .. "  ·  " .. (st.formation or "4-3-3"), 46, 204, 1, { 0.45, 0.90, 1, 1 }, "left", 190)
+    Pix.print(Pix.fit(st.name:upper(), 170, 1, 1), 46, 193, 1, { 1, 0.94, 0.28, 1 }, "left", 170, true)
     local totalPages = math.max(1, math.ceil(#list / perPage))
-    Pix.print(("SPD:%d SHT:%d DEF:%d"):format(st.rating.spd, st.rating.sht, st.rating.def), UW - 166, 193, 1, { 1, 1, 1, 1 }, "right", 150, true)
-    Pix.print(("PAGE %d/%d (%d TEAMS)"):format(page + 1, totalPages, #list), UW - 166, 204, 1, { 0.70, 0.84, 0.96, 1 }, "right", 150)
+    Pix.print(Pix.fit(("%s %s  PAGE %d/%d"):format(tac, st.formation or "4-3-3", page + 1, totalPages), 170, 1, 1),
+      46, 204, 1, { 0.45, 0.90, 1, 1 }, "left", 170)
+    if compareWith and compareWith.ratings and st.ratings then
+      SquadUI.compareRows(compareWith, st, UW - 196, 189, 186) -- your team vs this opponent
+    elseif st.ratings then
+      SquadUI.teamStrip(st, UW - 196, 189, 186)
+    end
   end
 
   MenuUI.navBar(footer or "TAB:CONTINENT  ARROWS:PICK  ENTER:OK  ESC:BACK",

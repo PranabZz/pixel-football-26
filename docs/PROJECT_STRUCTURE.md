@@ -30,7 +30,14 @@ pixel-football-26/
 │   │   ├── match/match.lua                    # Match simulation, clock, players, events
 │   │   ├── rules/offside/offside.lua          # FIFA Law 11 offside snapshots & checks
 │   │   ├── set_pieces/free_kicks/free_kick.lua# Free-kick setup & direct kick execution
-│   │   └── training/training.lua              # Interactive lessons & free-roam drills
+│   │   └── training/                          # Training Ground (pure Lua, drives the real match sim)
+│   │       ├── training.lua                   #   session orchestrator (tutorial / game / drill / free)
+│   │       ├── lessons.lua                    #   11 lessons: steps, success checks, demos
+│   │       ├── skill_games.lua                #   5 scored games, bronze/silver/gold
+│   │       ├── drills.lua                     #   attacking / defending / set-piece practice
+│   │       ├── scene.lua                      #   pitch setup, parking, opposition levels
+│   │       ├── evaluator.lua                  #   match state -> events (shot, pass, won, goal...)
+│   │       └── progress.lua                   #   local progress file (training_progress.lua)
 │   │
 │   ├── ai/                                    # Scenario-based AI (NO gameplay physics)
 │   │   ├── core/
@@ -44,7 +51,7 @@ pixel-football-26/
 │   │       └── goalkeeper/goalkeeper_decisions.lua
 │   │
 │   ├── competitions/                          # bracket.lua, league.lua, worldcup.lua
-│   ├── data/                                  # teams.lua, nations.lua, kits.lua, environment.lua
+│   ├── data/                                  # nations.lua, kits.lua, environment.lua
 │   ├── input/mobile/                          # touch.lua, touch_preview.lua
 │   ├── presentation/
 │   │   ├── rendering/render.lua               # World, player & ball rendering
@@ -66,10 +73,10 @@ pixel-football-26/
 ## Module Ownership (Acceptance Test Quick Lookup)
 | Question | Exact Location |
 |---|---|
-| Where is ball physics? | `src/gameplay/ball/physics/ball_physics.lua` |
+| Where is ball physics? | `src/physics/ball/ball_physics.lua` |
 | Where is the formula for curved shots? | `src/gameplay/ball/shooting/curved_shot.lua` (+ `src/physics/trajectories/projectile.lua`) |
 | Where is passing? | `src/gameplay/ball/passing/pass.lua` |
-| Where is shooting? | `src/gameplay/ball/shooting/shot.lua` |
+| Where is shooting? | `src/gameplay/ball/shooting.lua` |
 | Where is through-ball targeting? | `src/gameplay/ball/passing/through_ball.lua` |
 | Where is the offside calculation? | `src/gameplay/rules/offside/offside.lua` |
 | Where does attacking AI live? | `src/ai/scenarios/attack/attacking_decisions.lua` |

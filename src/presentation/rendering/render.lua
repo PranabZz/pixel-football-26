@@ -3,12 +3,13 @@
 local Match      = require("src.gameplay.match.match")
 local Stadium    = require("src.presentation.stadium.stadium")
 local Stadium25D = require("src.presentation.stadium.stadium25d")
+local StadiumArt = require("src.presentation.stadium.stadium_art")
 local Env        = require("src.data.environment")
 local Color      = require("engine.color")
 local Pix        = require("src.ui.pixfont")
 local R = {
   build = function(...)
-    Stadium25D.autoQuality()
+    if Env.crowdDetail == "auto" then Stadium25D.autoQuality() else Stadium25D.setQuality(Env.crowdDetail) end
     return Stadium.build(...)
   end,
   Stadium25D = Stadium25D,
@@ -132,7 +133,7 @@ local function drawSurfaceFX(match, dt, time)
         end
       end
     end
-    local scufCol = (match.venue == "basantapur") and { 0.44, 0.28, 0.22 } or { 0.26, 0.46, 0.30 }
+    local scufCol = { 0.26, 0.46, 0.30 }
     for i = 1, #list do
       local tr = list[i]
       local age = time - tr.t
@@ -205,17 +206,6 @@ local function drawStadiumLife(match, time)
     local wave = math.sin(time * windSpd + i * 1.7) * 2.2
     love.graphics.setColor(0.96, 0.22, 0.18, 1)
     love.graphics.polygon("fill", cp[1], cp[2] - 12, cp[1] + 6, cp[2] - 10 + wave, cp[1], cp[2] - 8)
-  end
-
-  -- 2) Mountain Ground: rippling colorful Nepali prayer flags in the mountain breeze
-  if venue == "mountain" then
-    local pCols = { {0.18,0.45,0.92,1}, {0.96,0.96,0.96,1}, {0.86,0.16,0.20,1}, {0.14,0.68,0.28,1}, {0.96,0.82,0.16,1} }
-    for fx = -20, W + 16, 14 do
-      local sag = math.floor(math.sin((fx % 140) / 140 * math.pi) * 4)
-      local flutter = math.floor(math.sin(time * (windSpd + 2) + fx * 0.08) * 1.8)
-      love.graphics.setColor(pCols[(math.floor(fx / 14) % #pCols) + 1])
-      love.graphics.rectangle("fill", fx, -44 + sag + flutter, 9, 6)
-    end
   end
 
   -- 3) Empty stadium: subtle floodlights only, ZERO crowd animations!
@@ -435,6 +425,8 @@ local function animOf(p, ball)
   elseif s == "slide" then return "slide", p.t*1.5
   elseif s == "dive" then return "keeper_dive", p.t*1.2
   elseif s == "cele" then return (p.celeAnim or "celebrate"), p.t
+  elseif s == "walkoff" then return "run", p.anim * 0.55     -- slow trudge, same run cycle
+  elseif s == "skill" and p.skill then return p.skill.def.anim, p.skill.t / p.skill.dur * 0.5 -- 5 frames @10fps
   else return "sad", p.anim end
 end
 
@@ -564,6 +556,92 @@ function R.drawConfetti(match, dt)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+-- Training Ground props (look only; the drills read real match state). Kinds:
+--   marker {x,y | follow, r, label, done, hot}  gate {x1,y1,x2,y2, active, done, num}  mannequin {x,y, hitT}
+--   zone {x,y,w,h, tone, label}  goal_target {y, z, r, zr, hit, label} (right goal)  lane {a, b} (players)
+local TONES = { red = { 0.95, 0.30, 0.30 }, blue = { 0.35, 0.65, 1.0 }, green = { 0.35, 0.95, 0.55 } }
+function R.drawTrainingProps(match, time)
+  local lg = love.graphics
+  local pulse = 0.55 + 0.35 * math.sin((time or 0) * 6.5)
+  local function label(text, x, y, col)
+    Pix.print(text, math.floor(x) - 60, math.floor(y), 1, col or { 1, 1, 1, 0.95 }, "center", 120, true)
+  end
+  for _, pr in ipairs(match.trainingProps) do
+    local k = pr.k
+    if k == "zone" then
+      local c = TONES[pr.tone] or TONES.blue
+      lg.setColor(c[1], c[2], c[3], 0.12)
+      lg.rectangle("fill", math.floor(pr.x), math.floor(pr.y), pr.w, pr.h)
+      lg.setColor(c[1], c[2], c[3], 0.55)
+      for xx = pr.x, pr.x + pr.w - 4, 8 do
+        lg.rectangle("fill", math.floor(xx), math.floor(pr.y), 4, 1)
+        lg.rectangle("fill", math.floor(xx), math.floor(pr.y + pr.h - 1), 4, 1)
+      end
+      for yy = pr.y, pr.y + pr.h - 4, 8 do
+        lg.rectangle("fill", math.floor(pr.x), math.floor(yy), 1, 4)
+        lg.rectangle("fill", math.floor(pr.x + pr.w - 1), math.floor(yy), 1, 4)
+      end
+      if pr.label then label(pr.label, pr.x + pr.w / 2, pr.y + 3, { c[1], c[2], c[3], 0.9 }) end
+    elseif k == "gate" then
+      local c = pr.done and { 0.35, 0.95, 0.55 } or (pr.active and { 1.0, 0.85, 0.25 } or { 0.70, 0.75, 0.85 })
+      if pr.active then
+        lg.setColor(c[1], c[2], c[3], pulse * 0.5)
+        lg.setLineWidth(1)
+        lg.line(math.floor(pr.x1) + 0.5, math.floor(pr.y1) + 0.5, math.floor(pr.x2) + 0.5, math.floor(pr.y2) + 0.5)
+      end
+      for _, pt in ipairs({ { pr.x1, pr.y1 }, { pr.x2, pr.y2 } }) do          -- slalom poles
+        local px, py = math.floor(pt[1]), math.floor(pt[2])
+        lg.setColor(0, 0, 0, 0.3); lg.ellipse("fill", px, py + 1, 4, 2)
+        lg.setColor(c[1], c[2], c[3], 1); lg.rectangle("fill", px - 1, py - 18, 2, 18)
+        lg.setColor(1, 1, 1, 0.9); lg.rectangle("fill", px - 1, py - 14, 2, 3); lg.rectangle("fill", px - 1, py - 8, 2, 3)
+      end
+      if pr.num and pr.active then label(tostring(pr.num), (pr.x1 + pr.x2) / 2, math.min(pr.y1, pr.y2) - 30, { 1, 0.9, 0.3, 1 }) end
+    elseif k == "mannequin" then
+      local px, py = math.floor(pr.x), math.floor(pr.y)
+      local hit = (pr.hitT or 0) > 0
+      if hit then pr.hitT = pr.hitT - 1 / 60 end
+      lg.setColor(0, 0, 0, 0.3); lg.ellipse("fill", px, py + 1, 7, 3)
+      lg.setColor(0.25, 0.27, 0.32, 1); lg.rectangle("fill", px - 1, py - 4, 2, 4)              -- pole
+      lg.setColor(hit and 1 or 0.95, hit and 0.35 or 0.55, hit and 0.35 or 0.12, 1)
+      lg.rectangle("fill", px - 4, py - 20, 8, 16)                                              -- body
+      lg.rectangle("fill", px - 3, py - 25, 6, 5)                                               -- head
+      lg.setColor(0.15, 0.15, 0.18, 1); lg.rectangle("fill", px - 4, py - 14, 8, 2)
+    elseif k == "goal_target" then
+      local gx = Match.W - 1
+      local y0, y1 = math.floor(pr.y - pr.r), math.floor(pr.y + pr.r)
+      local zTop, zBot = math.floor((pr.z or 12) + (pr.zr or 12)), math.max(0, math.floor((pr.z or 12) - (pr.zr or 12)))
+      local c = pr.hit and { 0.35, 1, 0.55 } or { 1, 0.85, 0.25 }
+      lg.setColor(c[1], c[2], c[3], 0.22 + (pr.hit and 0.3 or pulse * 0.18))
+      lg.polygon("fill", gx, y0 - zTop, gx, y1 - zTop, gx, y1 - zBot, gx, y0 - zBot)
+      lg.setColor(c[1], c[2], c[3], 0.95)
+      lg.rectangle("line", gx - 0.5, y0 - zTop + 0.5, 1, (y1 - y0))
+      lg.line(gx + 0.5, y0 - zTop, gx + 0.5, y1 - zBot)
+      if pr.label then label(pr.label, gx - 18, y0 - zTop - 10, { c[1], c[2], c[3], 1 }) end
+    elseif k == "lane" and pr.a and pr.b then
+      lg.setColor(1, 0.45, 0.4, 0.55)
+      local ax, ay, bx, by = pr.a.x, pr.a.y, pr.b.x, pr.b.y
+      local d = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+      for t = 0, d - 4, 9 do
+        local u = t / d
+        lg.rectangle("fill", math.floor(ax + (bx - ax) * u), math.floor(ay + (by - ay) * u), 3, 1)
+      end
+    else -- marker
+      local tx, ty = pr.x, pr.y
+      if pr.follow then tx, ty = pr.follow.x, pr.follow.y end
+      tx, ty = math.floor(tx or 0), math.floor(ty or 0)
+      local r = pr.r or 22
+      local c = pr.done and { 0.35, 1, 0.55 } or (pr.hot and { 1, 0.45, 0.35 } or { 0.24, 0.96, 1.0 })
+      lg.setColor(c[1], c[2], c[3], pulse * 0.22)
+      lg.ellipse("fill", tx, ty, r, r * 0.45)
+      lg.setColor(c[1], c[2], c[3], pulse)
+      lg.ellipse("line", tx, ty, r, r * 0.45)
+      lg.setColor(1.0, 0.90, 0.22, pulse)
+      lg.ellipse("line", tx, ty, r + 3, (r + 3) * 0.45)
+      if pr.label then label(pr.label, tx, ty - (pr.follow and 34 or r * 0.45 + 12), { c[1], c[2], c[3], 1 }) end
+    end
+  end
+end
+
 function R.drawWorld(match, actors, time, camX, camY, vw, vh)
   local dt = match._lastRenderT and math.max(0, time - match._lastRenderT) or 0
   match._lastRenderT = time
@@ -572,10 +650,14 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
   love.graphics.draw(match.static, -OX, -OY)
   drawSurfaceFX(match, dt, time)
   -- Layer 1 & 2: 2.5D Stadium Architecture (grandstands, tunnels, LEDs, towers, end-stands) & Living Crowd!
-  Stadium25D.drawBackAndCrowd(match, time, camX, camY, vw, vh)
+  if match.stadiumArt then
+    StadiumArt.drawBack(match, time, camX, camY, vw, vh, Stadium25D.mood(match))
+  else
+    Stadium25D.drawBackAndCrowd(match, time, camX, camY, vw, vh)
+  end
   local venueDef = Env.getVenue(match.venue)
   local highVisBall = Env.getWeather(match.weather).highVisBall
-  if venueDef.hasTunnel then
+  if venueDef.hasTunnel and not match.stadiumArt then
     local tx = math.floor(Match.W / 2)
     love.graphics.setColor(0.04, 0.05, 0.08, 1)
     love.graphics.rectangle("fill", tx - 26, -42, 52, 24)
@@ -600,18 +682,7 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
       love.graphics.rectangle("fill", cx - 2, cy - 6, 4, 2)
     end
   end
-  if match.trainingTarget then
-    local tg = match.trainingTarget
-    local tx, ty = math.floor(tg.x), math.floor(tg.y)
-    local r = tg.r or 22
-    local pulse = 0.55 + 0.35 * math.sin((time or 0) * 6.5)
-    love.graphics.setColor(0.18, 0.92, 1.0, pulse * 0.26)
-    love.graphics.ellipse("fill", tx, ty, r, r * 0.45)
-    love.graphics.setColor(0.24, 0.96, 1.0, pulse)
-    love.graphics.ellipse("line", tx, ty, r, r * 0.45)
-    love.graphics.setColor(1.0, 0.90, 0.22, pulse)
-    love.graphics.ellipse("line", tx, ty, r + 3, (r + 3) * 0.45)
-  end
+  if match.trainingProps then R.drawTrainingProps(match, time) end
 
   local highBall = (match.ball.z or 0) >= Match.GOAL_H
   local list = {}
@@ -620,11 +691,11 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
     list[#list+1] = { y = match.ball.y + (held and 1 or 0), ball = true }
   end
   for _, p in ipairs(match.players) do
-    if not p.trainingParked then list[#list+1] = { y = p.y, p = p } end
+    if not p.trainingParked and not p.offPitch then list[#list+1] = { y = p.y, p = p } end
   end
   table.sort(list, function(a, b) return a.y < b.y end)
   for _, p in ipairs(match.players) do
-    if not p.trainingParked then
+    if not p.trainingParked and not p.offPitch then
     love.graphics.setColor(0, 0, 0, 0.28)
     love.graphics.ellipse("fill", math.floor(p.x), math.floor(p.y), 10, 4)
     if p == match.powerKicker and (match.powerKickCinematic or 0) > 0 then
@@ -648,14 +719,7 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
         love.graphics.rectangle("fill", math.floor(p.x) - 3, math.floor(p.y) - 40, 6, 3)
       end
     end
-    if p.state == "frozen" then
-      local pulse = 0.65 + 0.2 * math.sin((match.time or 0) * 7)
-      love.graphics.setColor(0.40, 0.88, 1, pulse)
-      love.graphics.circle("line", math.floor(p.x), math.floor(p.y) - 12, 13)
-      love.graphics.setColor(0.72, 0.96, 1, 0.60)
-      love.graphics.rectangle("fill", math.floor(p.x) - 9, math.floor(p.y) - 27, 18, 1)
-      love.graphics.rectangle("fill", math.floor(p.x) - 9, math.floor(p.y) - 25, 18, 1)
-    end
+    -- (frozen players: ice shells are drawn by the power-up cinematic module, Cine.drawPersistent)
     -- Celebration ground FX: knee slide turf streaks & SIUUU landing shockwave!
     if p.state == "cele" and p.celeAnim == "celebrate_slide" then
       local sx = (p.dirx or 1) >= 0 and -1 or 1
@@ -750,8 +814,11 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
     else
       local p = e.p
       local anim, t = animOf(p, match.ball)
+      local view = viewOf(p)
+      local pose = match._pose   -- power-up cinematic pose (presentation only; sim is held meanwhile)
+      if pose and pose.p == p then anim, t, view = pose.anim, pose.t, pose.view end
       love.graphics.setColor(1, 1, 1, 1)
-      actors[p.team][p.actorSlot or p.slot]:draw(anim, t, math.floor(p.x + 0.5), math.floor(p.y + 0.5), 1, viewOf(p))
+      actors[p.team][p.actorSlot or p.slot]:draw(anim, t, math.floor(p.x + 0.5), math.floor(p.y + 0.5), 1, view)
       if (p.cardT or 0) > 0 then
         if p.cardRed then love.graphics.setColor(0.92, 0.12, 0.14, 1)
         else love.graphics.setColor(1, 0.86, 0.12, 1) end
@@ -763,6 +830,10 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
         love.graphics.setColor(1, 0.9, 0.2, 1)
         local ax, ay = math.floor(p.x), math.floor(p.y) - 36 + bob
         love.graphics.polygon("fill", ax - 4, ay - 3, ax + 4, ay - 3, ax, ay + 2)
+        if p.skill then   -- skill move feedback (fades out with the move)
+          local fade = 1 - p.skill.t / p.skill.dur
+          Pix.print(p.skill.def.label, ax - 40, ay - 12, 1, p.skill.failed and { 1, 0.45, 0.4, fade } or { 1, 0.92, 0.35, fade }, "center", 80, true)
+        end
         if p.charge > 0 then
           love.graphics.setColor(0, 0, 0, 0.72); love.graphics.rectangle("fill", ax - 11, ay - 9, 22, 4)
           local cCol = (p.charge < 0.45) and { 0.98, 0.88, 0.20, 1 } or ((p.charge < 0.80) and { 0.98, 0.50, 0.14, 1 } or { 0.96, 0.18, 0.22, 1 })
@@ -903,7 +974,7 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
   end
   -- Foreground 2.5D goal layer (crossbar, roof net, near post & side net)
   Stadium.drawGoalsFront(match.net)
-  if venueDef.hasTunnel then
+  if venueDef.hasTunnel and not match.stadiumArt then
     local tx = math.floor(Match.W / 2)
     love.graphics.setColor(0.16, 0.22, 0.34, 1)
     love.graphics.rectangle("fill", tx - 30, -48, 60, 22)
@@ -918,7 +989,11 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
   -- Balls flying OVER the crossbar render in front of the crossbar
   if highBall then drawBall(match.ball, highVisBall) end
   -- Layer 4: 2.5D Foreground Roof Canopies, Parallax Trusses & Volumetric Floodlights!
-  Stadium25D.drawForeground(match, time, camX, camY, vw, vh)
+  if match.stadiumArt then
+    StadiumArt.drawFront(match, time, camX, camY, vw, vh, Env.getWeather(match.weather).kind)
+  else
+    Stadium25D.drawForeground(match, time, camX, camY, vw, vh)
+  end
   -- Home-team goal confetti shower (only in packed stadium!)
   if venueDef.hasConfetti then R.drawConfetti(match, dt) end
   -- Live Rain / Snow weather particles & cold breath

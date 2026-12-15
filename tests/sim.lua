@@ -1,5 +1,5 @@
 package.path = "./?.lua;./?/init.lua;" .. package.path
-local Match=require("src.gameplay.match.match"); local Teams=require("src.data.teams")
+local Match=require("src.gameplay.match.match"); local Teams=require("src.data.nations").all()
 math.randomseed(7)
 local goals,matches,bad=0,0,0
 local shots=0

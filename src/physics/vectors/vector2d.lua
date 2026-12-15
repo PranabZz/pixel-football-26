@@ -29,6 +29,12 @@ function Vector2D.normalize(vx, vy)
   return vx / len, vy / len, len
 end
 
+--- Distance between two entities with .x / .y fields.
+function Vector2D.distance(a, b)
+  local dx, dy = a.x - b.x, a.y - b.y
+  return math.sqrt(dx * dx + dy * dy)
+end
+
 --- Compute the dot product of two 2D vectors: a · b = ax*bx + ay*by.
 --- @return number Scalar projection product.
 function Vector2D.dot(ax, ay, bx, by)

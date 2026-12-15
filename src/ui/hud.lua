@@ -1,8 +1,9 @@
--- Broadcast HUD (Nepali TV classic sports theme) + Team Management UI.
+-- Broadcast HUD (classic sports-TV theme) + Team Management UI.
 -- Shared between main.lua (live game) and dev.lua (Dev Lab inspector).
 local Color = require("engine.color")
 local Match = require("src.gameplay.match.match")
 local Pix        = require("src.ui.pixfont")
+local Cat        = require("src.gameplay.players.attributes.catalog")
 local BC         = require("src.ui.broadcast")
 
 local Hud = { UW = 426, UH = 240 }
@@ -48,7 +49,7 @@ local function drawMinimap(match, sw, sh)
   -- Players
   local cA, cB = col(match.teams[1].home.jersey), col(match.teams[2].home.jersey)
   local W, H = Match.W, Match.H
-  for _, p in ipairs(match.players) do
+  for _, p in ipairs(match:onPitch()) do
     local px = mx + 4 + (p.x / W) * (mw - 8)
     local py = my + 4 + (p.y / H) * (mh - 8)
     love.graphics.setColor(0, 0, 0, 0.7)
@@ -67,7 +68,7 @@ local function drawMinimap(match, sw, sh)
 end
 
 -- Classic TV sports broadcast HUD (matching Pixel League / retro broadcast style):
--- Top-left: Angled scoreboard + mm:ss clock + 1ST/2ND | Top-right: NEPALI TV + LIVE
+-- Top-left: Angled scoreboard + mm:ss clock + 1ST/2ND | Top-right: PIXEL TV + LIVE
 -- Bottom-center: 11v11 Radar Minimap | Bottom-left/right: Angled player cards
 function Hud.drawBroadcast(match, fonts, topPad)
   local sw, sh = love.graphics.getDimensions()
@@ -75,14 +76,14 @@ function Hud.drawBroadcast(match, fonts, topPad)
   local cA, cB = col(a.home.jersey), col(b.home.jersey)
   local ty = 14 + (topPad or 0)
 
-  -- 1. TOP-LEFT: Angled broadcast scoreboard ("NEPAL LEAGUE" header + score + mm:ss + half)
+  -- 1. TOP-LEFT: Angled broadcast scoreboard (competition header + score + mm:ss + half)
   local sx, sy = 22, ty + 14
   -- Top mini league tab
   love.graphics.setColor(0.08, 0.11, 0.19, 0.92)
   love.graphics.polygon("fill", slantRect(sx + 26, ty - 2, 134, 17, 6))
   love.graphics.setFont(fonts.xs or fonts.s)
   love.graphics.setColor(0.84, 0.88, 0.96, 0.95)
-  love.graphics.printf("NEPAL LEAGUE", sx + 26, ty, 134, "center")
+  love.graphics.printf("INTERNATIONAL", sx + 26, ty, 134, "center")
 
   -- Main slanted scoreboard bar
   love.graphics.setColor(0.09, 0.13, 0.22, 0.94)
@@ -122,14 +123,14 @@ function Hud.drawBroadcast(match, fonts, topPad)
   love.graphics.setColor(1, 1, 1, 0.25)
   love.graphics.polygon("line", slantRect(sx, sy, 344, 34, 8))
 
-  -- 2. TOP-RIGHT: Crisp "NEPALI TV" + red "LIVE" broadcast bug
+  -- 2. TOP-RIGHT: Crisp "PIXEL TV" + red "LIVE" broadcast bug
   local bw = 152
   local bx, by = sw - bw - 18, ty
   love.graphics.setColor(0.90, 0.93, 0.97, 0.94)
   love.graphics.rectangle("fill", bx, by, bw, 28, 3, 3)
   love.graphics.setFont(fonts.m)
   love.graphics.setColor(0.08, 0.11, 0.18, 1)
-  love.graphics.printf("NEPALI TV", bx, by + 2, bw, "center")
+  love.graphics.printf("PIXEL TV", bx, by + 2, bw, "center")
   -- Crimson LIVE pill right underneath
   love.graphics.setColor(0.84, 0.12, 0.18, 0.96)
   love.graphics.rectangle("fill", bx + bw - 62, by + 28, 62, 18, 2, 2)
@@ -190,21 +191,16 @@ function Hud.drawBroadcast(match, fonts, topPad)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+-- Ratings come from the player database (team.ratings / player attrs), never re-derived here.
 function Hud.teamOvr(team)
-  local r = team.rating
-  return math.floor(66 + (r.spd + r.sht + r.def) * 1.65)
+  return (team.ratings and team.ratings.ovr) or 70
 end
 
+-- Overall for the role the player is actually filling in this formation.
 local function playerOvr(pl, sq, role)
-  if role == "GK" then
-    return math.floor((((pl and pl.div) or (sq and sq.div) or 75) * 0.7 + ((pl and pl.pas) or (sq and sq.pas) or 70) * 0.3))
-  end
-  local pas = (pl and pl.pas) or (sq and sq.pas) or 74
-  local def = (pl and pl.defStat) or (sq and sq.def) or 70
-  local sht = (pl and pl.shtStat) or (sq and sq.sht) or 72
-  if role == "DEF" then return math.floor(def * 0.6 + pas * 0.3 + sht * 0.1)
-  elseif role == "FWD" then return math.floor(sht * 0.6 + pas * 0.3 + def * 0.1)
-  else return math.floor(pas * 0.5 + sht * 0.25 + def * 0.25) end
+  local attrs = (pl and pl.attrs) or (sq and sq.attrs)
+  if attrs then return Cat.overall(role or "MID", attrs) end
+  return (sq and sq.ovr) or 70
 end
 
 -- Crisp flat 16-bit pixel jersey icon (zero blur, sharp edges)
@@ -435,9 +431,9 @@ function Hud.drawBroadcastPix(match, vw, vh, replay, tick)
     end
   end
 
-  -- 2. TOP-RIGHT: NEPALI TV + LIVE pixel bug
+  -- 2. TOP-RIGHT: PIXEL TV + LIVE pixel bug
   Pix.box(W - 82, 8, 72, 14, { 0.94, 0.96, 0.98, 0.96 }, { 0.04, 0.05, 0.09, 1 })
-  Pix.print("NEPALI TV", W - 82, 12, 1, { 0.06, 0.09, 0.15, 1 }, "center", 72)
+  Pix.print("PIXEL TV", W - 82, 12, 1, { 0.06, 0.09, 0.15, 1 }, "center", 72)
   Pix.box(W - 42, 23, 32, 11, { 0.863, 0.078, 0.235, 1 }, { 0.04, 0.05, 0.09, 1 })
   Pix.print("LIVE", W - 42, 25, 1, { 1, 1, 1, 1 }, "center", 32)
 
@@ -449,7 +445,7 @@ function Hud.drawBroadcastPix(match, vw, vh, replay, tick)
   love.graphics.line(mx + mw / 2, my + 2, mx + mw / 2, my + mh - 2)
   love.graphics.rectangle("line", mx + 2.5, my + mh/2 - 12.5, 12, 25)
   love.graphics.rectangle("line", mx + mw - 14.5, my + mh/2 - 12.5, 12, 25)
-  for _, p in ipairs(match.players) do
+  for _, p in ipairs(match:onPitch()) do
     local px = math.floor(mx + 3 + (p.x / Match.W) * (mw - 6))
     local py = math.floor(my + 3 + (p.y / Match.H) * (mh - 6))
     love.graphics.setColor(0, 0, 0, 0.8); love.graphics.rectangle("fill", px - 1, py - 1, 4, 4)
@@ -584,7 +580,8 @@ function Hud.drawBroadcastPix(match, vw, vh, replay, tick)
   end
 
   -- 6b. Anime-inspired close-up slash overlay for POWER SHOT & SPINNER SHOT!
-  if (match.powerKickCinematic or 0) > 0.35 and match.powerKicker then
+  -- (skipped when the activation cinematic already showed the ability title)
+  if (match.powerKickCinematic or 0) > 0.35 and match.powerKicker and not match._cineShown then
     local k = math.min(1, ((match.powerKickCinematic or 0) - 0.35) / 0.50)
     local isSpin = (match.specialShotKind == "spinner")
     local bandH = 38
@@ -654,7 +651,12 @@ function Hud.drawIntroPix(match, stadiumName, vw, vh, tick)
   -- BEAT 1 (0..4.5s): FULL COMPETITION-SPECIFIC BROADCAST INTRO WITH CUSTOM ARTWORK!
   if t < 4.5 then
     local Brand = require("src.ui.brand")
-    if Brand.drawCover(Brand.backdropKeyFor(match, th.id), 0, 0, W, H, { scrim = "broadcast", dark = 0.70 }) then
+    -- Establishing view: the stadium actually being played in (generated art), else competition art.
+    local Art = require("src.presentation.stadium.stadium_art")
+    local stadImg = match.stadiumArt and Art.image(Art.previewPath(match.stadiumId, match.lighting)) or nil
+    local shown = stadImg and Brand.drawCoverImage(stadImg, 0, 0, W, H, { scrim = "broadcast", dark = 0.45 })
+      or Brand.drawCover(Brand.backdropKeyFor(match, th.id), 0, 0, W, H, { scrim = "broadcast", dark = 0.70 })
+    if shown then
       Brand.drawLogo("emblem_mono_light", W - 52, H - 48, 40, 40, 1, 1, 0.55)
     else
       love.graphics.setColor(th.panel[1], th.panel[2], th.panel[3], 0.94)
@@ -862,69 +864,6 @@ local function drawPixFormationBoard(px, py, pw, ph, team, match, cursor, picked
   end
 end
 
--- Redesigned 16-bit In-Game PAUSE MENU (clean 2-column layout over dark slate + scanlines)
-function Hud.drawPausePix(match, pauseSel, diffIdx, hasReplay)
-  local W, H = Hud.UW, Hud.UH
-  local team, opp = match.teams[1], match.teams[2]
-  local fKey = team.formation or "4-4-2"
-  local tac = Match.TACTICS[team.tactic] or Match.TACTICS.counter
-  local diffName = Match.DIFFICULTIES[Match.DIFF_KEYS[diffIdx]].name:upper()
-
-  -- Clean dark navy broadcast backdrop with subtle scanlines
-  love.graphics.setColor(0.05, 0.08, 0.14, 0.95)
-  love.graphics.rectangle("fill", 0, 0, W, H)
-  love.graphics.setColor(0.08, 0.12, 0.20, 0.6)
-  for y = 0, H, 4 do love.graphics.rectangle("fill", 0, y, W, 2) end
-
-  -- Top bar with Nepal crimson/navy accent + live score
-  Pix.box(0, 0, W, 24, { 0.07, 0.11, 0.19, 1 }, nil)
-  love.graphics.setColor(0.863, 0.078, 0.235, 1); love.graphics.rectangle("fill", 0, 23, W/2, 2)
-  love.graphics.setColor(0.000, 0.220, 0.576, 1); love.graphics.rectangle("fill", W/2, 23, W/2, 2)
-  Pix.arcadeTitle("PAUSED", 12, 5, 2, "left")
-
-  local displayLimit = ((match.scheduledDuration or (2 * match.half)) / (2 * match.half)) * 90
-  local totalSec = math.min(displayLimit * 60, math.floor((match.clock / (2 * match.half)) * 90 * 60))
-  local clockStr = ("%02d:%02d"):format(math.floor(totalSec / 60), totalSec % 60)
-  local scoreStr = ("%s %d-%d %s  %s"):format(team.short, match.score[1], match.score[2], opp.short, clockStr)
-  Pix.box(W - 154, 4, 144, 16, { 0.04, 0.07, 0.12, 1 }, { 0.30, 0.48, 0.72, 1 })
-  Pix.print(scoreStr, W - 154, 9, 1, { 1, 0.94, 0.30, 1 }, "center", 144, true)
-
-  -- Left column: 8 crisp chunky arcade action rows
-  local mx, my, mw, mh = 10, 30, 186, 184
-  Pix.box(mx, my, mw, mh, { 0.07, 0.11, 0.18, 1 }, { 0.35, 0.54, 0.76, 1 }, { 0.863, 0.078, 0.235, 1 })
-  local items = {
-    { lbl = "RESUME MATCH",     edit = false },
-    { lbl = "GAME PLAN (XI)",   edit = false },
-    { lbl = "INSTANT REPLAY",   edit = false, dim = not hasReplay },
-    { lbl = "FORM  <" .. fKey .. ">",          edit = true },
-    { lbl = "STYLE <" .. tac.name:sub(1, 8):upper() .. ">", edit = true },
-    { lbl = "LEVEL <" .. diffName:sub(1, 8) .. ">",         edit = true },
-    { lbl = "QUIT MATCH",       edit = false },
-    { lbl = ("SUBS %d/3"):format(match.substitutionsUsed and match.substitutionsUsed[1] or 0), edit = false },
-  }
-  for i, it in ipairs(items) do
-    local iy = my + 6 + (i - 1) * 22
-    local sel = (i == pauseSel)
-    local fill = sel and { 0.12, 0.36, 0.58, 1 } or { 0.10, 0.15, 0.24, 1 }
-    local bdr  = sel and { 1, 0.92, 0.22, 1 }    or { 0.20, 0.28, 0.42, 1 }
-    Pix.box(mx + 6, iy, mw - 12, 21, fill, bdr)
-    if sel then Pix.ballIcon(mx + 9, iy + 6, 1) end
-    local tc = it.dim and { 0.45, 0.50, 0.60, 1 } or (sel and { 1, 0.94, 0.30, 1 } or { 0.92, 0.96, 1, 1 })
-      local labelX = mx + (sel and 23 or 12)
-      Pix.print(Pix.fit(it.lbl, mx + mw - 10 - labelX, 1, 1), labelX, iy + 7, 1, tc, "left", nil, true)
-  end
-
-  -- Right column: Spacious Formation Pitch + Compact Club Info Header
-  local rx, ry, rw, rh = 204, 30, 212, 184
-  Pix.box(rx, ry, rw, 20, { 0.07, 0.11, 0.18, 1 }, { 0.35, 0.54, 0.76, 1 })
-  Pix.print(Pix.fit(team.short .. "  OVR:" .. Hud.teamOvr(team) .. "  " .. fKey, rw - 8, 1, 1), rx + 4, ry + 7, 1, { 0.35, 0.92, 1, 1 }, "center", rw - 8, true)
-  drawPixFormationBoard(rx, ry + 22, rw, rh - 22, team, match)
-
-  -- Bottom bar
-  Pix.box(0, H - 18, W, 18, { 0.04, 0.07, 0.13, 1 }, nil)
-  Pix.print("ARROWS:NAV  L/R:EDIT  ENTER:OK  P:RESUME", 0, H - 12, 1, { 1, 0.92, 0.25, 1 }, "center", W)
-end
-
 -- Redesigned 16-bit GAME PLAN / TEAM MANAGEMENT (clean spacious pitch + crisp squad table)
 function Hud.drawMgmtPix(team, match)
   local W, H = Hud.UW, Hud.UH
@@ -983,144 +922,6 @@ function Hud.drawMgmtPix(team, match)
   Pix.print(hint, 0, H - 12, 1, { 1, 0.92, 0.25, 1 }, "center", W)
 end
 
--- Crisp 16-bit GAME PLAN / PAUSE MENU (flat pixel art, 2px borders, crimson/navy trim, zero blur)
-function Hud.drawPause(match, pauseSel, diffIdx, fonts)
-  local sw, sh = love.graphics.getDimensions()
-  local team = match.teams[1]
-  local fKey = team.formation or "4-4-2"
-  local tac = Match.TACTICS[team.tactic] or Match.TACTICS.counter
-  local diffName = Match.DIFFICULTIES[Match.DIFF_KEYS[diffIdx]].name:upper()
-
-  love.graphics.setLineStyle("rough")
-  -- Solid dark slate-navy backdrop with subtle vertical stripes (zero muddy overlay!)
-  love.graphics.setColor(0.06, 0.09, 0.16, 0.96)
-  love.graphics.rectangle("fill", 0, 0, sw, sh)
-  for i = 0, 15, 2 do
-    love.graphics.setColor(0.08, 0.12, 0.20, 0.6)
-    love.graphics.rectangle("fill", math.floor(i * sw / 16), 0, math.floor(sw / 16), sh)
-  end
-
-  -- Top bar with crimson (#DC143C) & navy (#003893) Nepal accent trim
-  love.graphics.setColor(0.08, 0.12, 0.20, 1)
-  love.graphics.rectangle("fill", 0, 0, sw, 52)
-  love.graphics.setColor(0.863, 0.078, 0.235, 1); love.graphics.rectangle("fill", 0, 50, math.floor(sw * 0.5), 3)
-  love.graphics.setColor(0.000, 0.220, 0.576, 1); love.graphics.rectangle("fill", math.floor(sw * 0.5), 50, math.ceil(sw * 0.5), 3)
-  love.graphics.setFont(fonts.m)
-  love.graphics.setColor(1, 1, 1, 1)
-  love.graphics.print("GAME PLAN / PAUSE MENU", 24, 14)
-
-  -- Clean flat pixel tab buttons along top bar
-  local tabs = { "RESUME", "GAME PLAN", "TACTICS", "SETTINGS", "QUIT" }
-  for i, tb in ipairs(tabs) do
-    local tx = sw - 540 + (i - 1) * 104
-    local active = (i == 2)
-    love.graphics.setColor(active and { 0.10, 0.30, 0.48, 1 } or { 0.11, 0.16, 0.25, 1 })
-    love.graphics.rectangle("fill", tx, 10, 96, 30)
-    love.graphics.setColor(active and { 0.13, 0.83, 0.93, 1 } or { 0.22, 0.30, 0.42, 1 })
-    love.graphics.setLineWidth(2)
-    love.graphics.rectangle("line", tx, 10, 96, 30)
-    love.graphics.setLineWidth(1)
-    love.graphics.setFont(fonts.xs or fonts.s)
-    love.graphics.setColor(active and { 1, 1, 1, 1 } or { 0.72, 0.78, 0.88, 1 })
-    love.graphics.printf(tb, tx, 19, 96, "center")
-  end
-
-  -- Left panel: vertical menu actions with sharp 2px borders and crimson/navy trim
-  local mx, my, mw, mh = 28, 76, 332, 412
-  love.graphics.setColor(0.09, 0.13, 0.20, 1)
-  love.graphics.rectangle("fill", mx, my, mw, mh)
-  love.graphics.setColor(0.22, 0.30, 0.42, 1)
-  love.graphics.setLineWidth(2)
-  love.graphics.rectangle("line", mx, my, mw, mh)
-  love.graphics.setLineWidth(1)
-  -- Top & bottom crimson/navy trim bars
-  love.graphics.setColor(0.863, 0.078, 0.235, 1); love.graphics.rectangle("fill", mx, my, math.floor(mw/2), 4)
-  love.graphics.setColor(0.000, 0.220, 0.576, 1); love.graphics.rectangle("fill", mx + math.floor(mw/2), my, math.ceil(mw/2), 4)
-  love.graphics.setColor(0.863, 0.078, 0.235, 1); love.graphics.rectangle("fill", mx, my + mh - 4, math.floor(mw/2), 4)
-  love.graphics.setColor(0.000, 0.220, 0.576, 1); love.graphics.rectangle("fill", mx + math.floor(mw/2), my + mh - 4, math.ceil(mw/2), 4)
-
-  local items = {
-    "RESUME MATCH",
-    "GAME PLAN (SQUAD)",
-    "FORMATION: < " .. fKey .. " >",
-    "TACTIC: < " .. tac.name:upper() .. " >",
-    "DIFFICULTY: < " .. diffName .. " >",
-    "QUIT MATCH",
-  }
-  for i, label in ipairs(items) do
-    local iy = my + 20 + (i - 1) * 62
-    local sel = (i == pauseSel)
-    love.graphics.setColor(sel and { 0.10, 0.26, 0.42, 1 } or { 0.12, 0.17, 0.26, 1 })
-    love.graphics.rectangle("fill", mx + 16, iy, mw - 32, 48)
-    love.graphics.setColor(sel and { 0.13, 0.83, 0.93, 1 } or { 0.22, 0.30, 0.42, 1 })
-    love.graphics.setLineWidth(2)
-    love.graphics.rectangle("line", mx + 16, iy, mw - 32, 48)
-    love.graphics.setLineWidth(1)
-    if sel then
-      love.graphics.setColor(0.13, 0.83, 0.93, 1)
-      love.graphics.polygon("fill", mx + 6, iy + 16, mx + 14, iy + 24, mx + 6, iy + 32)
-    end
-    love.graphics.setFont(fonts.s)
-    love.graphics.setColor(sel and { 0.98, 0.88, 0.22, 1 } or { 0.92, 0.95, 1, 1 })
-    love.graphics.print(label, mx + 28, iy + 15)
-  end
-
-  -- Center panel: clean green 16-bit tactical formation diagram
-  local bx, by, bw, bh = mx + mw + 28, 76, 520, 496
-  drawFormationBoard(bx, by, bw, bh, team, match, fonts)
-
-  -- Right panel: structured team summary box with sharp 2px border
-  local ix, iy, iw, ih = bx + bw + 24, 76, sw - (bx + bw + 52), 182
-  if iw >= 160 then
-    love.graphics.setColor(0.09, 0.13, 0.20, 1)
-    love.graphics.rectangle("fill", ix, iy, iw, ih)
-    love.graphics.setColor(0.22, 0.30, 0.42, 1)
-    love.graphics.setLineWidth(2)
-    love.graphics.rectangle("line", ix, iy, iw, ih)
-    love.graphics.setLineWidth(1)
-    love.graphics.setColor(0.863, 0.078, 0.235, 1); love.graphics.rectangle("fill", ix, iy, iw, 4)
-    local rows = {
-      { "TEAM:",      team.short },
-      { "FORMATION:", fKey },
-      { "OVR:",       tostring(Hud.teamOvr(team)) },
-      { "STYLE:",     tac.name:upper() },
-      { "LEVEL:",     diffName },
-    }
-    love.graphics.setFont(fonts.s)
-    for r, row in ipairs(rows) do
-      local ry = iy + 18 + (r - 1) * 30
-      love.graphics.setColor(0.68, 0.78, 0.92, 1); love.graphics.print(row[1], ix + 14, ry)
-      love.graphics.setColor(0.98, 0.84, 0.16, 1); love.graphics.printf(row[2], ix + 14, ry, iw - 28, "right")
-    end
-  end
-
-  -- Bottom bar: crisp mini-radar pitch + clean key prompts
-  local barY = sh - 46
-  love.graphics.setColor(0.07, 0.10, 0.17, 1)
-  love.graphics.rectangle("fill", 0, barY, sw, 46)
-  love.graphics.setColor(0.22, 0.30, 0.42, 1)
-  love.graphics.rectangle("fill", 0, barY, sw, 2)
-  -- Mini radar tucked cleanly on bottom-right above the bar
-  if iw >= 184 then
-    local rx, ry, rw, rh = ix, iy + ih + 22, 184, 102
-    love.graphics.setColor(0.10, 0.24, 0.14, 1); love.graphics.rectangle("fill", rx, ry, rw, rh)
-    love.graphics.setColor(0.9, 0.96, 0.9, 0.75); love.graphics.setLineWidth(2); love.graphics.rectangle("line", rx, ry, rw, rh)
-    love.graphics.setLineWidth(1)
-    love.graphics.line(rx + rw/2, ry, rx + rw/2, ry + rh)
-    love.graphics.circle("line", rx + rw/2, ry + rh/2, 14)
-    local cA, cB = col(match.teams[1].home.jersey), col(match.teams[2].home.jersey)
-    for _, p in ipairs(match.players) do
-      love.graphics.setColor((p.team == 1) and cA or cB)
-      love.graphics.rectangle("fill", math.floor(rx + 4 + (p.x / Match.W) * (rw - 8)) - 2, math.floor(ry + 4 + (p.y / Match.H) * (rh - 8)) - 2, 4, 4)
-    end
-    love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.rectangle("fill", math.floor(rx + 4 + (match.ball.x / Match.W) * (rw - 8)) - 2, math.floor(ry + 4 + (match.ball.y / Match.H) * (rh - 8)) - 2, 4, 4)
-  end
-  love.graphics.setFont(fonts.s)
-  love.graphics.setColor(0.92, 0.96, 1, 1)
-  love.graphics.printf("UP/DOWN NAVIGATE   ·   LEFT/RIGHT ADJUST   ·   ENTER SELECT   ·   P/ESC RESUME", 0, barY + 15, sw, "center")
-  love.graphics.setColor(1, 1, 1, 1)
-end
 
 ---------------------------------------------------------------- Team Management UI
 Hud.mgmt = { cursor = 1, picked = nil }
@@ -1207,7 +1008,7 @@ function Hud.drawMgmt(team, match, fonts, topOffset)
   love.graphics.setColor(0.86, 0.9, 0.98, 0.9)
   love.graphics.print(TACTIC_DESC[team.tactic] or "", rx + 16, py + 62)
 
-  -- Right bottom: Starting XI squad list (11 Nepali players with unique numbers & stats)
+  -- Right bottom: Starting XI squad list (11 players with unique numbers & stats)
   local ly = py + 104
   local lh = ph - 104
   love.graphics.setColor(0.10, 0.13, 0.21, 1)

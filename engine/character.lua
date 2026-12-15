@@ -56,6 +56,12 @@ local function drawTorso(cv, hip, chest, P, cfg, hw, hh)
             ramp = P.jersey2
           elseif style == "hoops" and (math.floor(f * 4) % 2 == 1) then
             ramp = P.jersey2
+          elseif style == "sash" and math.abs(dx - (f - 0.5) * hw * 2) <= 1 then
+            ramp = P.jersey2
+          elseif style == "halves" and dx > 0 then
+            ramp = P.jersey2
+          elseif style == "fade" and (f > 0.72 or (f > 0.5 and (dx + dy) % 2 == 0)) then
+            ramp = P.jersey2
           else
             ramp = P.jersey
           end

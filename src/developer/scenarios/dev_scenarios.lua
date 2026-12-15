@@ -5,7 +5,7 @@
 -- tournament standings, league tables, or career statistics.
 
 local Match = require("src.gameplay.match.match")
-local Teams = require("src.data.teams")
+local Teams = require("src.data.nations").all() -- national teams
 local MathUtils = require("src.utilities.math_utils")
 
 local DevScenarios = {}

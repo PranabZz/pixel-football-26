@@ -1,5 +1,5 @@
 -- src/developer/dev_mode.lua
--- Professional In-Game Developer Mode Dashboard (11 Sections).
+-- Professional In-Game Developer Mode Dashboard (12 Sections).
 -- Entry point:
 --   - CLI:  love . --dev
 --   - Key:  F10 (disabled automatically if DevState.releaseBuild == true)
@@ -11,13 +11,15 @@ local DevState      = require("src.developer.dashboard.dev_state")
 local DevScenarios  = require("src.developer.scenarios.dev_scenarios")
 local DevInspectors = require("src.developer.inspectors.dev_inspectors")
 local DevLabs       = require("src.developer.labs.dev_labs")
+local RulesLab      = require("src.developer.labs.rules_lab")
+local SetupInspector = require("src.developer.inspectors.setup_inspector")
 local Match         = require("src.gameplay.match.match")
 local Audio         = require("src.audio.audio_manager")
 local Formatting    = require("src.utilities.formatting")
 
 local DevMode = {}
 
--- All 11 required Developer Mode Dashboard sections.
+-- Developer Mode Dashboard sections (12 = rules & curve lab, 13 = setup / unlock / skill inspectors).
 DevMode.SECTIONS = {
   { id = "match_testing",  title = "1. Match Testing",       desc = "Launch 14 real match situations without playing a full game." },
   { id = "player_inspect", title = "2. Player Inspector",    desc = "Inspect any player live and apply temporary attribute tweaks." },
@@ -30,6 +32,8 @@ DevMode.SECTIONS = {
   { id = "perf_monitor",   title = "9. Performance Monitor", desc = "Lightweight FPS, frame time, memory & entity telemetry." },
   { id = "state_inspect",  title = "10. Game State",         desc = "Inspect live match clock, phase, score, set-piece & isolation state." },
   { id = "settings",       title = "11. Settings & Reset",   desc = "Configure debug overlays, release guard & reset test environment." },
+  { id = "rules_lab",      title = "12. Rules & Curve Lab",  desc = "Red cards, subs, formations & curve-shot paths on the real match engine. Touch inspector: F12." },
+  { id = "setup_inspect",  title = "13. Setup & Skills",     desc = "Team selection, kits, match format, World Cup power unlock (sandbox) and skill-move inspectors." },
 }
 
 local state = DevState.new()
@@ -280,6 +284,10 @@ function DevMode.draw()
       love.graphics.setColor(0.25, 0.82, 0.45, 0.9)
       love.graphics.rectangle("fill", gx + (i - 1) * barW, gy + gh - h, math.max(1, barW - 1), h)
     end
+  elseif state.activeSection == 12 and match then
+    RulesLab.draw(match, contentX, bodyY, contentW, drawButton)
+  elseif state.activeSection == 13 then
+    SetupInspector.draw(match, contentX, bodyY, contentW, drawButton)
   elseif state.activeSection == 10 then
     -- 10. Game State Inspector
     local gs = DevInspectors.inspectGameState(match, state)

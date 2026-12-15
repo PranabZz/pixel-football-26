@@ -195,8 +195,13 @@ end
 -- Draw an aspect-preserving, scissored stadium backdrop + optional broadcast scrim
 function Brand.drawCover(key, x, y, w, h, opts)
   if not (love and love.graphics) then return false end
+  return Brand.drawCoverImage(Brand.getBackdrop(key), x, y, w, h, opts)
+end
+
+-- Same as drawCover for an already-loaded image (e.g. the selected stadium's establishing view).
+function Brand.drawCoverImage(img, x, y, w, h, opts)
+  if not (love and love.graphics) then return false end
   opts = opts or {}
-  local img = Brand.getBackdrop(key)
   if not img then
     love.graphics.setColor(Brand.COLORS.obsidian)
     love.graphics.rectangle("fill", x, y, w, h)

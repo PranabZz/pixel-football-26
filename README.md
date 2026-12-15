@@ -3,7 +3,7 @@
 An international 11-a-side arcade football game built in **pure Lua + LÖVE 11.x** with procedural sprites, 3D ball physics, dynamic tactical AI, 2.5D living stadiums, international World Cup & World League competitions, Training Ground, ElevenLabs broadcast commentary, and native Android touch controls.
 
 ## Features
-- **Global Competitions**: 32/48-team **World Cup** (group stage, FIFA H2H tie-breakers, knockouts, extra time, penalties, trophy ceremony), 8/16/20-team **World League** (Player Mode & Manager Mode), **Kick-Off** (64+ national teams + clubs, mirror matches allowed), and **Training Ground** (7 interactive Tutorial lessons + open Free Roam).
+- **Global Competitions**: 32/48-team **World Cup** (group stage, FIFA H2H tie-breakers, knockouts, extra time, penalties, trophy ceremony), 8/16/20-team **World League** (Player Mode & Manager Mode), **Kick-Off** (64 national teams, mirror matches allowed), and **Training Ground** (7 interactive Tutorial lessons + open Free Roam).
 - **3D Ball & Shooting Physics**: Ground, driven, curved (Magnus sidespin), chip/lob shots, headers, bicycle kicks, 3D goalpost/crossbar reflections, and surface-dependent weather physics.
 - **Dynamic Tactical AI**: 5 tactical styles (`Gegenpress`, `Tiki-Taka`, `Counter`, `Park Bus`, `Long Ball`), 12 selectable formations, 4-way rotating attacking plans (crosses/headers, long-range shots, dribbles, pass-pass combinations), and geometric set-piece wall/marking AI.
 - **2.5D Broadcast Presentation**: Layered 2.5D stadiums with animated multi-section crowds, 6 weathers, 6 venues, 7 global stadiums, slow-motion goal/foul/close-chance replays, and a vector-source brand identity.
@@ -54,7 +54,7 @@ pixelcup/
 │   ├── attributes.lua       # Position-based player attributes & shot/pass/aerial profiles
 │   ├── worldcup.lua         # 32/48-team World Cup engine, H2H tiebreaks & incremental sim queue
 │   ├── league.lua           # 8/16/20-team World League schedule, standings & Player/Manager modes
-│   ├── bracket.lua          # Knockout cup bracket logic
+│   ├── bracket.lua          # Knockout engine (penalty helper; no menu mode)
 │   ├── training.lua         # Training Ground engine (7 interactive Tutorial lessons + Free Roam)
 │   ├── touch.lua            # Mobile eFootball touch controls, 5-way Shoot gestures & GK Rush
 │   ├── render.lua           # World renderer (pitch, 2.5D stadium, players, ball, confetti, cones)
@@ -64,7 +64,7 @@ pixelcup/
 │   ├── broadcast.lua        # Competition-specific broadcast themes & metadata
 │   ├── replay.lua           # Rolling frame buffer for goal, foul & close-chance slow-mo replays
 │   ├── audio.lua / crowd.lua / commentary.lua  # Match SFX, 3-bus stadium crowd & commentary
-│   └── nations.lua / teams.lua / kits.lua / environment.lua  # Data tables & kit contrast
+│   └── nations.lua / kits.lua / environment.lua  # Data tables & kit contrast
 ├── assets/
 │   ├── brand/               # Optimized broadcast stadium backdrops, logos & SVG/JPG sources
 │   ├── audio/               # Bundled commentary & crowd MP3s

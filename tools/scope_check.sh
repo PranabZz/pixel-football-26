@@ -4,6 +4,7 @@
 # Setup once:  git init && git add -A && git commit -m baseline        (commit before each agent session)
 set -e
 mode="$1"; [ -z "$mode" ] && { echo "usage: $0 <mode>"; grep -E '^[a-z]+:' scopes.conf | cut -d: -f1 | tr '\n' ' '; echo; exit 2; }
+[ "$mode" = "free" ] && { echo "scope lock lifted (MODE: free) - invariants in CLAUDE.md still apply"; exit 0; }
 allowed=$(grep -E "^$mode:" scopes.conf | cut -d: -f2-)
 [ -z "$allowed" ] && { echo "unknown mode '$mode'"; exit 2; }
 always="tests/ docs/ README.md"

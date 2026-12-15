@@ -91,7 +91,7 @@ function League.new(teams, userTeam, opts)
     ids[i] = t.id
   end
   local self = setmetatable({
-    name = opts.name or (targetSize > 8 and "WORLD PREMIER LEAGUE" or "NEPAL PREMIER LEAGUE"),
+    name = opts.name or "WORLD PREMIER LEAGUE",
     teams = chosen,
     byId = byId,
     teamIds = ids,
@@ -405,7 +405,7 @@ function League.deserialize(data, allTeams)
     teams[#teams + 1] = byId[id]
   end
   return setmetatable({
-    name = data.name or "NEPAL PREMIER LEAGUE",
+    name = data.name or "WORLD PREMIER LEAGUE",
     teams = teams,
     byId = byId,
     teamIds = data.teamIds,

@@ -1,9 +1,7 @@
--- game/league_ui.lua — 16-bit pixel UI screens for Custom Tournament Setup, League Setup & League Hub (426x240).
+-- league_ui.lua — 16-bit pixel UI screens for World League Setup & League Hub (426x240).
 local Pix    = require("src.ui.pixfont")
 local Color  = require("engine.color")
 local Match  = require("src.gameplay.match.match")
-local Bracket = require("src.competitions.bracket")
-
 local Nations = require("src.data.nations")
 local MenuUI  = require("src.ui.menu_ui")
 local UI = {}
@@ -19,69 +17,19 @@ local function halfLabel(idx)
   return lbl .. " / HALF (" .. math.floor((opt.secs or 120) * 2 / 60) .. "M TOTAL)"
 end
 
----------------------------------------------------------------- Tournament Setup
-function UI.drawTourneySetup(cfg, sel, hasSave, teams)
-  Pix.ditherBg(UW, UH)
-  Pix.arcadeTitle("TOURNAMENT SETUP", 0, 8, 2, "center", UW)
-
-  local club = teams[cfg.teamIdx] or teams[1]
-  local diffName = (Match.DIFFICULTIES[Match.DIFF_KEYS[cfg.diffIdx]] or Match.DIFFICULTIES.normal).name:upper()
-  local cupName = Bracket.PRESET_NAMES[cfg.nameIdx] or "NEPAL CUP 26"
-  local rows = {
-    { label = "CUP NAME",    val = "< " .. cupName .. " >" },
-    { label = "FORMAT",      val = cfg.teamCount == 4 and "< 4 TEAMS (SF-FINAL) >" or "< 8 TEAMS (QF-FINAL) >" },
-    { label = "MATCH TIME",  val = "< " .. halfLabel(cfg.halfIdx) .. " >" },
-    { label = "EXTRA TIME",  val = cfg.extraTime and "< ON (ET + PENS) >" or "< OFF (DIRECT PENS) >" },
-    { label = "DIFFICULTY",  val = "< " .. diffName .. " >" },
-    { label = "YOUR CLUB",   val = "< " .. club.name:upper() .. " >", col = teamCol(club) },
-    { label = "START NEW TOURNAMENT", action = "start" },
-  }
-  if hasSave then
-    rows[#rows + 1] = { label = "RESUME SAVED TOURNAMENT", action = "resume" }
-  end
-
-  local rowH = hasSave and 20 or 22
-  local y0 = 34
-  for i, r in ipairs(rows) do
-    local y = y0 + (i - 1) * (rowH + 2)
-    local act = (i == sel)
-    local fill = act and (r.action == "start" and { 0.10, 0.44, 0.24, 1 } or (r.action == "resume" and { 0.10, 0.34, 0.56, 1 } or { 0.14, 0.32, 0.50, 1 }))
-      or { 0.06, 0.10, 0.17, 0.96 }
-    local bdr = act and { 1, 0.92, 0.22, 1 } or { 0.26, 0.42, 0.62, 1 }
-    Pix.box(16, y, UW - 32, rowH, fill, bdr)
-    if r.action then
-      Pix.print(r.label, 16, y + math.floor((rowH - 7) / 2), 1,
-        act and { 1, 0.95, 0.32, 1 } or { 0.88, 0.96, 1, 1 }, "center", UW - 32, true)
-    else
-      Pix.print(r.label, 24, y + math.floor((rowH - 7) / 2), 1, { 0.72, 0.86, 1, 1 }, "left", 110, true)
-      if r.col then
-        love.graphics.setColor(r.col)
-        love.graphics.rectangle("fill", 132, y + 4, 6, rowH - 8)
-      end
-      local fitted = Pix.fit(r.val, 250, 1, 1)
-      Pix.print(fitted, 144, y + math.floor((rowH - 7) / 2), 1,
-        act and { 1, 0.94, 0.28, 1 } or { 0.96, 0.98, 1, 1 }, "right", UW - 168, true)
-    end
-  end
-
-  MenuUI.navBar("UP/DN:ROW  L/R:EDIT  ENTER:START  ESC:BACK",
-    "< BACK", function() love.keypressed("escape") end,
-    "START >", function() love.keypressed("return") end)
-end
-
 ---------------------------------------------------------------- League Setup
-function UI.drawLeagueSetup(cfg, sel, hasSave, teams)
+function UI.drawLeagueSetup(cfg, sel, hasSave)
   Pix.ditherBg(UW, UH)
   Pix.arcadeTitle("WORLD LEAGUE", 0, 5, 2, "center", UW)
-  Pix.print("CONFIGURE INTERNATIONAL OR CLUB LEAGUE", 0, 25, 1, { 0.45, 0.92, 1, 1 }, "center", UW, true)
+  Pix.print("INTERNATIONAL LEAGUE SEASON", 0, 25, 1, { 0.45, 0.92, 1, 1 }, "center", UW, true)
 
-  local pool = (cfg.useNations ~= false) and Nations.all() or teams
+  local pool = Nations.all()
   local club = pool[((cfg.teamIdx - 1) % #pool) + 1] or pool[1]
   local diffName = (Match.DIFFICULTIES[Match.DIFF_KEYS[cfg.diffIdx]] or Match.DIFFICULTIES.normal).name:upper()
   local isMgr = (cfg.playMode == "manager")
-  local size = (cfg.useNations ~= false) and (cfg.size or 8) or 8
+  local size = cfg.size or 8
   local rows = {
-    { label = "COMPETITION", val = (cfg.useNations ~= false) and ("< WORLD (" .. size .. " NATIONS) >") or "< NEPAL CLUBS (8) >" },
+    { label = "COMPETITION", val = "< WORLD (" .. size .. " NATIONS) >" },
     { label = "PLAY STYLE",  val = isMgr and "< MANAGER MODE (AI WATCH) >" or "< PLAYER MODE (PLAY) >" },
     { label = "YOUR TEAM",   val = "< " .. club.name:upper() .. " >", col = teamCol(club), team = club },
     { label = "MATCH TIME",  val = "< " .. halfLabel(cfg.halfIdx) .. " >" },

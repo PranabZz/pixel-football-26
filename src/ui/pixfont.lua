@@ -54,6 +54,10 @@ local GLYPHS = {
   ["'"]={"00100","00100","00000","00000","00000","00000","00000"},
   ["+"]={"00000","00100","00100","11111","00100","00100","00000"},
   ["*"]={"00000","00000","00100","01110","00100","00000","00000"},
+  ["%"]={"11001","11010","00010","00100","01000","01011","10011"},
+  [","]={"00000","00000","00000","00000","00110","00100","01000"},
+  ["["]={"01110","01000","01000","01000","01000","01000","01110"},
+  ["]"]={"01110","00010","00010","00010","00010","00010","01110"},
 }
 
 function Pix.width(text, sc)
@@ -176,24 +180,9 @@ function Pix.arcadeTitle(text, x, y, sc, align, w, topCol, botCol)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
--- Authentic 16-bit dithered teal-blue arcade background (like the SELECT TEAM screenshot!)
+-- Screen background: delegates to the design system (src/ui/kit.lua) so every menu shares one look.
 function Pix.ditherBg(w, h)
-  love.graphics.setColor(0.04, 0.44, 0.56, 1)
-  love.graphics.rectangle("fill", 0, 0, w, h)
-  -- Vertical dithered bands
-  love.graphics.setColor(0.03, 0.35, 0.48, 1)
-  for y = 0, h - 1, 2 do
-    for x = (y % 4 == 0) and 0 or 2, w - 1, 4 do
-      love.graphics.rectangle("fill", x, y, 2, 2)
-    end
-  end
-  -- Darker border vignette frame
-  love.graphics.setColor(0.02, 0.24, 0.36, 1)
-  love.graphics.rectangle("fill", 0, 0, w, 6)
-  love.graphics.rectangle("fill", 0, h - 6, w, 6)
-  love.graphics.rectangle("fill", 0, 0, 6, h)
-  love.graphics.rectangle("fill", w - 6, 0, 6, h)
-  love.graphics.setColor(1, 1, 1, 1)
+  require("src.ui.kit").background()
 end
 
 -- Chunky 16-bit pixel panel with black outer border & 1px inner bevel

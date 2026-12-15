@@ -7,9 +7,7 @@ local Interpolation = {}
 
 --- Clamp value into [minValue, maxValue].
 function Interpolation.clamp(value, minValue, maxValue)
-  if value < minValue then return minValue end
-  if value > maxValue then return maxValue end
-  return value
+  return math.max(minValue, math.min(maxValue, value))
 end
 
 --- Linear interpolation: startValue + (endValue - startValue) * t.

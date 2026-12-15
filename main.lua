@@ -3,9 +3,7 @@
 -- On ball:  S pass | Ctrl+S lob pass | D lob | Hold/release X through ball | A shoot | Ctrl+A lob shot
 -- Off ball: S press | D slide tackle | A standing tackle | X GK rush out
 local E        = require("engine")
-local Teams    = require("src.data.teams")
 local Kits     = require("src.data.kits")
-local Bracket  = require("src.competitions.bracket")
 local Match    = require("src.gameplay.match.match")
 local M        = {
   League   = require("src.competitions.league"),
@@ -22,6 +20,15 @@ local M        = {
   Training   = require("src.gameplay.training.training"),
   TrainingUI = require("src.ui.training_ui"),
   Brand      = require("src.ui.brand"),
+  SquadUI    = require("src.ui.squad_ui"),
+  Roster     = require("src.data.roster"),
+  TitleUI    = require("src.ui.title_ui"),
+  TeamSelectUI = require("src.ui.team_select_ui"),
+  KitSelectUI  = require("src.ui.kit_select_ui"),
+  TeamSel      = require("src.ui.team_selection"),
+  Kit        = require("src.ui.kit"),
+  PowerProg    = require("src.gameplay.abilities.powers.progression"),
+  PowerProfile = require("src.data.power_profile"),
 }
 local Render   = require("src.presentation.rendering.render")
 local Color    = require("engine.color")
@@ -33,8 +40,12 @@ local Touch        = require("src.input.mobile.touch")
 local TouchPreview = require("src.input.mobile.touch_preview")
 local Audio        = require("src.audio.audio_manager")
 local DevLab       = require("src.developer.dashboard.dev_mode")
+local Cine         = require("src.presentation.cinematics.power_cinematic")
+local Moments      = require("src.presentation.cinematics.match_moments")
+local moment       = nil   -- active red-card sequence (presentation; holds the sim briefly)
+local powerCine    = nil   -- active power-up activation cinematic (presentation; holds the sim until the strike)
 local dev          = { on = false, slow = false }   -- DEV MODE (F1). See .claude/skills/dev-tools
-local devTapCount, devTapT = 0, 0                   -- Deliberate 5-tap unlock on NEPALI TV badge for Mobile Controls Preview
+local devTapCount, devTapT = 0, 0                   -- Deliberate 5-tap unlock on PIXEL TV badge for Mobile Controls Preview
 
 local VW, VH   = 640, 360            -- low-res pixel canvas (exact 2x at 720p, 3x at 1080p)
 local HALF     = 60                  -- seconds per half (match is shown as 90')
@@ -42,40 +53,40 @@ local MATCH_ANIMS = {
   "idle", "run", "dribble", "pass", "lob", "kick", "header", "bicycle", "slide", "stand_tackle",
   "celebrate", "celebrate_siuuu", "celebrate_slide", "celebrate_airplane", "celebrate_backflip", "celebrate_cold",
   "sad", "keeper_dive",
+  "skill_stepover", "skill_feint", "skill_roll", "skill_dragback", "skill_turn", "skill_knock",
 }
 local NUMBERS  = { 1, 2, 4, 5, 3, 7, 6, 8, 11, 9, 10 }
 
 local state, prevState, jobs, jobTotal, afterJobs = "boot", "title", {}, 0, nil
 local cache, fonts = {}, {}
 local ev = {}
-local sel, diffIdx, themeIdx, pauseSel, preSel, titleSel, bracket, user = 1, 2, 1, 1, 1, 1, nil, nil
+local sel, diffIdx, themeIdx, pauseSel, titleSel, user = 1, 2, 1, 1, 1, nil
 local kickoffStage, kickoffUser, kickoffOpponent, kickoffMode, kickoffDrawIdx = nil, nil, nil, false, 1
+-- Squad / player-profile screens: which team, cursor row, attribute tab, where BACK returns.
+local squadView = { team = nil, cursor = 1, group = 1, back = "kickoff", opp = nil }
+-- Main menu: 1 = PLAY hero card, 2..7 = grid (2 columns x 3 rows).
 local comp = {
   kickoffHalfIdx = 1,
   leagueMode = false, league = nil, leagueTab = 1, leagueWeekView = 1,
   wcMode = false, wc = nil, wcTab = 1, wcGroupView = 1,
   wcCfg = { size = 32, nationIdx = 1, halfIdx = 1, diffIdx = 2 }, wcSel = 1,
-  contIdx = 1, nationSel = 1,
+  contIdx = 1, nationSel = 1, query = "", searching = false,
   managerMode = false, simSpeed = 1,
   playStyleSel = 1, pendingStyle = nil,
-  weatherIdx = 1, venueIdx = 1, stadiumIdx = 7, envSection = 1, pendingEnv = nil,
-  tourneyCfg = { nameIdx = 1, teamCount = 8, halfIdx = 1, extraTime = true, diffIdx = 2, teamIdx = 1 },
-  tourneySel = 1,
-  leagueCfg = { useNations = true, size = 8, playMode = "player", teamIdx = 1, halfIdx = 1, diffIdx = 2 },
+  weatherIdx = 1, venueIdx = 1, stadiumIdx = 7, lightIdx = 1, envSection = 1, pendingEnv = nil,
+  leagueCfg = { size = 8, playMode = "player", teamIdx = 1, halfIdx = 1, diffIdx = 2 },
   leagueSetupSel = 1,
 }
 local subFocus, subCursor, subOutSlot, subBenchIndex, subStep, subMessage = 1, 2, nil, 1, 1, ""
-local preMatchDef = nil
 local pendingPowerMatch, powerPickIdx = nil, 1
 local settingsSel = 1
 local kitContext, selectedKits, kitRow, kitMessage = nil, nil, 1, ""
 local POWER_ABILITIES = {
-  { id = "power_kick",   name = "POWER SHOT",   desc = "Complete 5 passes to unleash an unstoppable top-corner rocket. One use." },
+  { id = "power_kick",   name = "POWER SHOT",   desc = "Build 5 passes, then a rising rocket. Levels up as you play. 2 uses; keepers can save it." },
   { id = "spinner_shot", name = "SPINNER SHOT", desc = "Whip an extreme banana-curve strike into the top corner. One use." },
   { id = "freezer",      name = "FREEZER",      desc = "Freeze the full opposing team, including its keeper, for 15 seconds." },
 }
 local match, actors, cam, paused, canvas, uiCanvas = nil, nil, { x = 0, y = 0, shakeT = 0, shakePower = 0, impact = 0, goalSequence = 0 }, false, nil, nil
-local homeBgImg = nil
 local replay = Replay.new()
 local UW, UH = 426, 240              -- low-res 16-bit pixel canvas for ALL menus & pause!
 local current, matchResult, champion, tick = nil, nil, nil, 0
@@ -93,7 +104,8 @@ local function playerCfg(team, kit, slot, gkKit)
     headband = false, cap = false, scarf = false, facepaint = false,
   }
   for k, v in pairs(kit) do cfg[k] = v end
-  if slot == 1 then
+  local sq = team.squad and team.squad[slot]
+  if slot == 1 or (sq and sq.role == "GK") then   -- starting and substitute keepers wear the keeper kit
     for k, v in pairs(gkKit) do cfg[k] = v end
     cfg.sleeveLen = 0.95
   end
@@ -122,23 +134,25 @@ local function runJobs(dt)
   end
 end
 
-local previews = {}
 
 ---------------------------------------------------------------- match setup
-local function allSelectableTeams()
-  local list = {}
-  for _, t in ipairs(M.Nations.all()) do list[#list + 1] = t end
-  for _, t in ipairs(Teams) do list[#list + 1] = t end
-  return list
-end
 
 local function currentKickoffPool()
   local tab = M.WorldUI.CONT_TABS[comp.contIdx] or M.WorldUI.CONT_TABS[1]
-  if tab.id == "Clubs" then return Teams end
-  return M.Nations.byContinent(tab.id)
+  return M.TeamSelectUI.filter(M.Nations.byContinent(tab.id), comp.query)
+end
+
+-- Match rules for the mode (src/competitions/match_format.lua): read by the setup screen and prepareMatch.
+function M.matchFormat(isKickoff, isLeague, isWC)
+  return require("src.competitions.match_format").of({
+    kickoff = isKickoff, league = isLeague and comp.league or nil, wc = isWC and comp.wc or nil,
+    halfSecs = Match.HALF_OPTIONS[comp.kickoffHalfIdx] and Match.HALF_OPTIONS[comp.kickoffHalfIdx].secs,
+    drawRule = Match.DRAW_RULE_KEYS[kickoffDrawIdx], diffKey = Match.DIFF_KEYS[diffIdx], defaultHalf = HALF,
+  })
 end
 
 local function prepareMatch(m, isKickoff, ability, chosenKits, isLeague, isWC)
+  powerCine, moment, M.subNotice = nil, nil, nil
   local a, b = m.a or m.home, m.b or m.away
   if b == user then a, b = b, a end            -- the human is always side 1 (attacks right)
   chosenKits = chosenKits or Kits.select(a, b)
@@ -155,32 +169,8 @@ local function prepareMatch(m, isKickoff, ability, chosenKits, isLeague, isWC)
   end
   current = { m = m, a = a, b = b, kitSelection = chosenKits }
   afterJobs = function()
-    local halfSecs = HALF
-    local drawRule = "et_pens"
-    local diffKey = Match.DIFF_KEYS[diffIdx]
-    local roundName = "WORLD CUP"
-    local knockout = (not isKickoff) and (not isLeague)
-    if isWC and comp.wc then
-      halfSecs = comp.wc.halfSecs or 120
-      knockout = (comp.wc.stage == "knockout")
-      drawRule = knockout and "et_pens" or "draw"
-      diffKey = comp.wc.difficulty or diffKey
-      roundName = comp.wc:currentRoundName()
-    elseif isLeague and comp.league then
-      halfSecs = comp.league.halfSecs or 120
-      drawRule = "draw"
-      diffKey = comp.league.difficulty or diffKey
-      roundName = "MATCHWEEK " .. comp.league.week
-    elseif isKickoff then
-      halfSecs = (Match.HALF_OPTIONS[comp.kickoffHalfIdx] and Match.HALF_OPTIONS[comp.kickoffHalfIdx].secs) or 120
-      drawRule = Match.DRAW_RULE_KEYS[kickoffDrawIdx]
-      roundName = "KICK OFF"
-    elseif bracket then
-      halfSecs = bracket.halfSecs or 120
-      drawRule = bracket:drawRule()
-      diffKey = bracket.difficulty or diffKey
-      roundName = (bracket.title or "NEPAL CUP") .. " · " .. bracket:name()
-    end
+    local fmt = M.matchFormat(isKickoff, isLeague, isWC)
+    local halfSecs, drawRule, diffKey, roundName, knockout = fmt.halfSecs, fmt.drawRule, fmt.diffKey, fmt.roundName, fmt.knockout
     local isMgr = (isLeague and comp.league and comp.league.playMode == "manager") and true or false
     local wKey = M.Env.WEATHER_KEYS[comp.weatherIdx] or "sunny"
     local vKey = M.Env.VENUE_KEYS[comp.venueIdx] or "packed_stadium"
@@ -209,15 +199,13 @@ local function prepareMatch(m, isKickoff, ability, chosenKits, isLeague, isWC)
         homeRank = hRank, homePts = hPts, awayRank = aRank, awayPts = aPts,
         stadiumName = stadName,
       }
-    elseif bracket then
-      bcOpts = {
-        compId = "worldcup",
-        compName = (bracket.title or "KNOCKOUT CUP"):upper(),
-        stage = bracket:name(),
-        stadiumName = stadName,
-      }
     end
+    -- Arcade powers: World Cup only, once unlocked. AI always gets its loadout; the human's levelled
+    -- POWER SHOT comes from the saved power profile when it was picked.
+    local powers, persona
+    if isWC and comp.wc and comp.wc:powersUnlocked() and not isMgr then powers, persona = M.wcPowers(b, ability, diffKey) end
     match = Match.new(a, b, {
+      powers = powers, powerPersona = persona,
       humans = isMgr and 0 or 1, half = halfSecs, knockout = knockout,
       drawRule = drawRule,
       kickoff = math.random(2),
@@ -232,7 +220,7 @@ local function prepareMatch(m, isKickoff, ability, chosenKits, isLeague, isWC)
     if Audio.Crowd then Audio.Crowd.resetMatch() end
     cam.goalSequence, cam.shakeT, cam.shakePower, cam.impact, cam.powerKick = 0, 0, 0, 0, nil
     cam.lateTension = false
-    Render.build(match, M.Env.getStadium(sKey).themeIdx or themeIdx, vKey, wKey, sKey)
+    Render.build(match, M.Env.getStadium(sKey).themeIdx or themeIdx, vKey, wKey, sKey, M.Env.LIGHTING_KEYS[comp.lightIdx] or "day")
     replay:reset()
     Touch.reset()
     cam.x, cam.y = -60, -40
@@ -247,9 +235,21 @@ local function prepareMatch(m, isKickoff, ability, chosenKits, isLeague, isWC)
   state = "loading"
 end
 
-comp.startTraining = function(mode, lessonIdx)
-  local a = Teams[1]
-  local b = Teams[2]
+-- Leave a training session: save its stats, back to the section list it came from.
+comp.leaveTraining = function()
+  if comp.training then M.Training.endSession(comp.training) end
+  Touch.highlightBtn = nil; Touch.reset()
+  state = comp.trainSection and "training_list" or "training_menu"
+end
+comp.trainingCallbacks = {
+  exit = function() comp.leaveTraining() end,
+  done = function() comp.trainSection = "academy"; comp.leaveTraining() end,
+}
+
+-- mode: "tutorial" (arg = lesson index) | "game" (arg = game id) | "drill" (arg = drill id, level) | "freeroam" (arg = preset id)
+comp.startTraining = function(mode, arg, level)
+  local a = M.Nations.all()[1]
+  local b = M.Nations.all()[2]
   local chosenKits = Kits.select(a, b)
   local kitA, kitB, gkA, gkB = chosenKits.home, chosenKits.away, chosenKits.gkHome, chosenKits.gkAway
   actors = { {}, {} }
@@ -263,7 +263,9 @@ comp.startTraining = function(mode, lessonIdx)
     end
   end
   afterJobs = function()
-    comp.training = M.Training.createSession(mode, { lessonIdx = lessonIdx, teamA = a, teamB = b })
+    comp.training = M.Training.createSession(mode, { teamA = a, teamB = b, level = level,
+      lessonIdx = (mode == "tutorial") and arg or nil, gameId = (mode == "game") and arg or nil,
+      drillId = (mode == "drill") and arg or nil, scenarioId = (mode == "freeroam") and arg or nil })
     local tm = comp.training.match
     tm.kitSelection, tm.refereeKit = chosenKits, chosenKits.referee
     Render.build(tm, 1, "empty_stadium", "sunny", nil)
@@ -276,6 +278,8 @@ comp.startTraining = function(mode, lessonIdx)
   state = "loading"
 end
 
+local beginKitSelection
+-- Powers exist only in the World Cup, once the saved tournament says the user has scored > 10 goals.
 local function openPowerPicker(m, isKickoff, isLeague, isWC)
   if isKickoff and kickoffUser then
     local home, away = {}, {}
@@ -284,10 +288,16 @@ local function openPowerPicker(m, isKickoff, isLeague, isWC)
     user, themeIdx = home, Stadium.themeFor(kickoffUser)
     m = { a = home, b = away }
   end
-  pendingPowerMatch, powerPickIdx, state = { match = m, kickoff = isKickoff, league = isLeague, wc = isWC }, 1, "powerpicker"
+  local req = { match = m, kickoff = isKickoff, league = isLeague, wc = isWC }
+  if isWC and comp.wcMode and comp.wc and comp.wc:powersUnlocked() then
+    pendingPowerMatch, powerPickIdx, state = req, 1, "powerpicker"
+  else
+    pendingPowerMatch = req
+    beginKitSelection(req, nil)
+  end
 end
 
-local function beginKitSelection(req, ability)
+function beginKitSelection(req, ability)
   local a, b = req.match.a or req.match.home, req.match.b or req.match.away
   if b == user then a, b = b, a end
   kitContext = { request = req, ability = ability, a = a, b = b }
@@ -301,17 +311,61 @@ local function changeKitChoice(dir)
     home = selectedKits.homeIndex, away = selectedKits.awayIndex,
     gkHome = selectedKits.gkHomeIndex, gkAway = selectedKits.gkAwayIndex,
   }
-  if kitRow == 1 then choice.home = (choice.home - 1 + dir) % 2 + 1
-  elseif kitRow == 2 then choice.away = (choice.away - 1 + dir) % 2 + 1
+  if kitRow == 1 then choice.home = (choice.home - 1 + dir) % 3 + 1
+  elseif kitRow == 2 then choice.away = (choice.away - 1 + dir) % 3 + 1
   elseif kitRow == 3 then choice.gkHome = (choice.gkHome - 1 + dir) % #Kits.keeperOptions + 1
   elseif kitRow == 4 then choice.gkAway = (choice.gkAway - 1 + dir) % #Kits.keeperOptions + 1 end
   selectedKits = Kits.select(kitContext.a, kitContext.b, choice)
   kitMessage = Kits.valid(selectedKits) and "" or "COLOURS CLASH — TRY A DIFFERENT KIT"
 end
 
+-- Kit preview sprite (idle only, cached): the same playerCfg the match bakes, so the preview IS the match kit.
+M.kitPreviewCache = {}
+function M.kitPreviewActor(team, kit, isGK)
+  local key = table.concat({ team.id or team.name, kit.jersey, kit.jersey2 or "", kit.shorts or "", kit.socks or "",
+    kit.jerseyStyle or "", isGK and "gk" or "f" }, "|")
+  local a = M.kitPreviewCache[key]
+  if not a then
+    a = E.bake(playerCfg(team, kit, isGK and 1 or 10, kit), "football", { "idle" })
+    M.kitPreviewCache[key] = a
+  end
+  return a
+end
+
 local function confirmPowerPicker()
   if not pendingPowerMatch then return end
   beginKitSelection(pendingPowerMatch, POWER_ABILITIES[powerPickIdx].id)
+end
+
+-- MATCH SETUP rows. Friendlies also expose length / difficulty / draw rule (competitions fix those in their setup).
+local function envRows()
+  local pe = comp.pendingEnv
+  local E = M.Env
+  local rows = {
+    { id = "stadium", label = "STADIUM", value = E.getStadium(E.STADIUM_KEYS[comp.stadiumIdx]).name },
+    { id = "venue",   label = "VENUE",   value = E.getVenue(E.VENUE_KEYS[comp.venueIdx]).short or "" },
+    { id = "weather", label = "WEATHER", value = E.getWeather(E.WEATHER_KEYS[comp.weatherIdx]).name },
+    { id = "light",   label = "TIME", value = E.getLighting(E.LIGHTING_KEYS[comp.lightIdx]).name },
+  }
+  if pe and pe.req.kickoff then
+    rows[#rows + 1] = { id = "length", label = "HALVES",
+      value = (Match.HALF_OPTIONS[comp.kickoffHalfIdx] or Match.HALF_OPTIONS[1]).lbl or "" }
+    rows[#rows + 1] = { id = "difficulty", label = "LEVEL", value = Match.DIFFICULTIES[Match.DIFF_KEYS[diffIdx]].name:upper() }
+    rows[#rows + 1] = { id = "draw", label = "IF DRAWN", value = Match.DRAW_RULES[Match.DRAW_RULE_KEYS[kickoffDrawIdx]].name:upper() }
+  end
+  return rows
+end
+
+local function stepEnvRow(id, dir)
+  local E = M.Env
+  local function cyc(v, n) return (v - 1 + dir) % n + 1 end
+  if id == "stadium" then comp.stadiumIdx = cyc(comp.stadiumIdx, #E.STADIUM_KEYS)
+  elseif id == "venue" then comp.venueIdx = cyc(comp.venueIdx, #E.VENUE_KEYS)
+  elseif id == "weather" then comp.weatherIdx = cyc(comp.weatherIdx, #E.WEATHER_KEYS)
+  elseif id == "light" then comp.lightIdx = cyc(comp.lightIdx, #E.LIGHTING_KEYS)
+  elseif id == "length" then comp.kickoffHalfIdx = cyc(comp.kickoffHalfIdx, #Match.HALF_OPTIONS)
+  elseif id == "difficulty" then diffIdx = cyc(diffIdx, #Match.DIFF_KEYS)
+  elseif id == "draw" then kickoffDrawIdx = cyc(kickoffDrawIdx, #Match.DRAW_RULE_KEYS) end
 end
 
 local function confirmKitSelection()
@@ -324,14 +378,13 @@ local function confirmKitSelection()
   -- Auto-roll a fresh random weather, venue & stadium for every match (user can re-roll or tweak!)
   local roll = M.Env.randomCombo(comp.lastEnvRoll)
   comp.lastEnvRoll = roll
-  comp.weatherIdx, comp.venueIdx, comp.stadiumIdx = roll.wIdx, roll.vIdx, roll.sIdx
+  comp.weatherIdx, comp.venueIdx, comp.stadiumIdx, comp.lightIdx = roll.wIdx, roll.vIdx, roll.sIdx, roll.lIdx
   comp.pendingEnv = { req = ctx.request, ability = ctx.ability, kits = selectedKits }
   comp.envSection = 1
   state = "envselect"
 end
 
 local function finishMatch()
-  if not kickoffMode and not comp.leagueMode and bracket and match.timerUsed and match.timerUsed[1] then bracket.timerUsed = true end
   local ga, gb = match.score[1], match.score[2]
   local winner, pens, penScore = nil, false, nil
   local isDrawAllowed = (match.drawRule == "draw") or comp.leagueMode
@@ -348,7 +401,7 @@ local function finishMatch()
     pens = true
     penScore = { match.shootout.scores[1], match.shootout.scores[2] }
   else
-    winner, pens = Bracket.penalties(current.a, current.b), true
+    winner, pens = require("src.competitions.bracket").penalties(current.a, current.b), true
   end
   local m = current.m
   if comp.wcMode and comp.wc then
@@ -362,6 +415,7 @@ local function finishMatch()
     end
     local fpH, fpA = homeIsA and fp1 or fp2, homeIsA and fp2 or fp1
     comp.wc:recordMatch(m, hg, ag, match.goalLog, winId, pens, fpH, fpA)
+    M.recordWorldCupPowers(m, ga, gb)
     -- Non-blocking incremental background simulation (1 fixture/frame -> ZERO freeze on Android/desktop!)
     comp.wc:prepareSimQueue()
     comp.wc:save()
@@ -379,9 +433,6 @@ local function finishMatch()
     comp.league:recordFixture(m, hg, ag, match.goalLog, fpH, fpA)
     comp.league:simRemainingInWeek()
     comp.league:save()
-  elseif not kickoffMode and bracket then
-    if m.a == current.a then bracket:record(m, ga, gb, winner, pens) else bracket:record(m, gb, ga, winner, pens) end
-    bracket:save()
   end
   matchResult = { ga = ga, gb = gb, winner = winner, pens = pens, penScore = penScore, celeT = 0 }
 end
@@ -403,11 +454,18 @@ local function skipManagerMatch()
   end
 end
 
-local function cloneTeam(t)
-  if not t then return nil end
-  local c = {}
-  for k, v in pairs(t) do c[k] = v end
-  return c
+
+-- Kick-Off team picking: rules live in src/ui/team_selection.lua; main keeps the three variables.
+function M.pickKickoffTeam(t)
+  local st = M.TeamSel.pick({ user = kickoffUser, opp = kickoffOpponent, side = kickoffStage }, t)
+  kickoffUser, kickoffOpponent, kickoffStage = st.user, st.opp, st.side
+end
+
+-- CONFIRM TEAMS (openPowerPicker copies both teams, so a mirror match is safe).
+function M.confirmKickoffTeams()
+  if not M.TeamSel.canConfirm({ user = kickoffUser, opp = kickoffOpponent }) then return false end
+  openPowerPicker({ a = kickoffUser, b = kickoffOpponent }, true)
+  return true
 end
 
 local function prepareKickoffMatch()
@@ -431,9 +489,18 @@ local function syncMobileCanvas()
   end
 end
 
+-- Player database lives in LÖVE's save folder (players_db.lua); see src/data/db/store.lua.
+local loveFs = {
+  read = function(name) if love.filesystem.getInfo(name) then return love.filesystem.read(name) end end,
+  write = function(name, data) return love.filesystem.write(name, data) end,
+}
+
 function love.load(args)
   love.graphics.setDefaultFilter("nearest", "nearest")
+  local store = M.Roster.boot(loveFs)
+  for _, w in ipairs(store.warnings) do print("[player db] " .. w) end
   Touch.init()
+  M.SkillInput.load()
   if Touch.mobile and love.window and love.window.setMode then
     pcall(love.window.setMode, 0, 0, { fullscreen = true, fullscreentype = "desktop", resizable = true, vsync = 1 })
   end
@@ -446,21 +513,15 @@ function love.load(args)
   syncMobileCanvas()
   uiCanvas = love.graphics.newCanvas(UW, UH)
   uiCanvas:setFilter("nearest", "nearest")
-  if love.filesystem.getInfo("assets/home_bg.png") then
-    homeBgImg = love.graphics.newImage("assets/home_bg.png")
-    homeBgImg:setFilter("nearest", "nearest")
-  end
   math.randomseed(os.time())
   Audio.init()
-  local savedW, savedV, savedS = M.Env.load()
+  local savedW, savedV, savedS, savedL = M.Env.load()
+  for i, k in ipairs(M.Env.LIGHTING_KEYS) do if k == savedL then comp.lightIdx = i end end
   for i, k in ipairs(M.Env.WEATHER_KEYS) do if k == savedW then comp.weatherIdx = i end end
   for i, k in ipairs(M.Env.VENUE_KEYS) do if k == savedV then comp.venueIdx = i end end
   for i, k in ipairs(M.Env.STADIUM_KEYS) do if k == savedS then comp.stadiumIdx = i end end
   for _, a in ipairs(args or {}) do
     if a == "--dev" then DevLab.init(fonts); state = "devlab"; return end
-  end
-  for i, t in ipairs(Teams) do
-    queue("prev" .. t.id, playerCfg(t, t.home, 5, "#9bff3b"), { "idle" }, function(a) previews[i] = a end)
   end
   afterJobs = function() state = "title" end
 end
@@ -510,7 +571,11 @@ local function devKey(k)
   return true
 end
 
-function love.keypressed(k)
+function love.keypressed(k, _, isrepeat)
+  if (k == "lshift" or k == "rshift") and not isrepeat and not paused and (state == "match" or state == "training_play")
+    and M.SkillInput.tap("keyboard", love.timer.getTime()) then
+    ev.skill = "keyboard"
+  end
   if devKey(k) then return end
   if state == "devlab" then
     if k == "escape" then toggleDevLab() else DevLab.keypressed(k) end
@@ -521,42 +586,8 @@ function love.keypressed(k)
     return
   end
   if state == "mgmt" then
-    if k == "escape" then state = prevState or "bracket"
+    if k == "escape" then state = prevState or "title"
     else Hud.mgmtKey(k, user, (prevState == "match") and match or nil) end
-    return
-  end
-  if state == "subs" then
-    if k == "escape" then state = "match"; paused = true; Touch.reset(); return end
-    if k == "left" or k == "right" or k == "tab" then
-      subFocus = (subFocus == 1) and 2 or 1
-    elseif k == "up" or k == "down" then
-      local dir = (k == "down") and 1 or -1
-      if subFocus == 1 then subCursor = (subCursor - 1 + dir) % Match.TEAM_SIZE + 1
-      else
-        local n = #match.bench[1]
-        if n > 0 then subBenchIndex = (subBenchIndex - 1 + dir) % n + 1 end
-      end
-    elseif k == "return" or k == "kpenter" or k == "c" then
-      if not match:substitutionWindow() then subMessage = "SUBSTITUTIONS REQUIRE A STOPPAGE"
-      elseif subStep == 1 then
-        local outgoing = (subFocus == 1) and match:get(1, subCursor) or nil
-        if outgoing and not outgoing.dismissed then
-          subOutSlot, subStep, subFocus = subCursor, 2, 2
-          subMessage = "CHOOSE A BENCH PLAYER, THEN CONFIRM"
-        else subMessage = "PICK AN AVAILABLE STARTER" end
-      elseif subStep == 2 then
-        if subFocus == 2 and match.bench[1][subBenchIndex] then
-          subStep = 3; subMessage = "PRESS C OR ENTER TO CONFIRM"
-        else subMessage = "PICK A BENCH PLAYER" end
-      else
-        local ok, result = match:makeSubstitution(1, subOutSlot, subBenchIndex)
-        subMessage = ok and (result.name:upper() .. " ON  -  " .. match.substitutionsUsed[1] .. "/3 USED") or result
-        if ok then
-          Audio.play("substitution", 0.75)
-          subOutSlot, subStep, subFocus = nil, 1, 1; subCursor = 2; subBenchIndex = math.min(subBenchIndex, #match.bench[1])
-        end
-      end
-    end
     return
   end
   if state == "kickoff_result" then
@@ -570,16 +601,25 @@ function love.keypressed(k)
     if k == "escape" then
       local fromKickoff = pendingPowerMatch and pendingPowerMatch.kickoff
       local fromLeague = pendingPowerMatch and pendingPowerMatch.league
-      pendingPowerMatch = nil; state = fromLeague and "league" or (fromKickoff and "kickoff" or "prematch")
+      pendingPowerMatch = nil; state = fromLeague and "league" or (fromKickoff and "kickoff" or "title")
     elseif k == "left" or k == "up" then powerPickIdx = (powerPickIdx - 2) % #POWER_ABILITIES + 1
     elseif k == "right" or k == "down" then powerPickIdx = powerPickIdx % #POWER_ABILITIES + 1
     elseif k == "return" or k == "kpenter" or k == "space" then confirmPowerPicker() end
     return
   end
   if state == "kitselect" then
-    if k == "escape" then kitContext = nil; state = "powerpicker"
-    elseif k == "up" then kitRow = (kitRow - 2) % 4 + 1
-    elseif k == "down" then kitRow = kitRow % 4 + 1
+    if k == "escape" then
+      kitContext = nil
+      if state == "kitselect" and pendingPowerMatch and pendingPowerMatch.wc and comp.wc and comp.wc:powersUnlocked() then
+        state = "powerpicker"
+      else
+        local r = pendingPowerMatch
+        pendingPowerMatch = nil
+        state = (r and r.league) and "league" or ((r and r.wc) and "worldcup" or ((r and r.kickoff) and "kickoff" or "title"))
+      end
+    elseif k == "up" or k == "down" then kitRow = ({ 3, 4, 1, 2 })[kitRow]          -- outfield <-> keeper
+    elseif k == "tab" then kitRow = ({ 2, 1, 4, 3 })[kitRow]                         -- your team <-> opponent
+    elseif k == "a" then selectedKits = Kits.select(kitContext.a, kitContext.b); kitMessage = ""
     elseif k == "left" then changeKitChoice(-1)
     elseif k == "right" then changeKitChoice(1)
     elseif k == "return" or k == "kpenter" or k == "space" then confirmKitSelection() end
@@ -590,22 +630,17 @@ function love.keypressed(k)
     elseif k == "r" or k == "x" then
       local roll = M.Env.randomCombo(comp.lastEnvRoll)
       comp.lastEnvRoll = roll
-      comp.weatherIdx, comp.venueIdx, comp.stadiumIdx = roll.wIdx, roll.vIdx, roll.sIdx
-    elseif k == "up" then comp.envSection = (comp.envSection - 2) % 3 + 1
-    elseif k == "down" or k == "tab" then comp.envSection = comp.envSection % 3 + 1
+      comp.weatherIdx, comp.venueIdx, comp.stadiumIdx, comp.lightIdx = roll.wIdx, roll.vIdx, roll.sIdx, roll.lIdx
+    elseif k == "up" or k == "down" or k == "tab" then
+      local n = #envRows()
+      comp.envSection = (comp.envSection - 1 + (k == "up" and -1 or 1)) % n + 1
     elseif k == "left" or k == "right" then
-      local dir = (k == "right") and 1 or -1
-      if comp.envSection == 1 then
-        comp.stadiumIdx = (comp.stadiumIdx - 1 + dir) % #M.Env.STADIUM_KEYS + 1
-      elseif comp.envSection == 2 then
-        comp.weatherIdx = (comp.weatherIdx - 1 + dir) % #M.Env.WEATHER_KEYS + 1
-      else
-        comp.venueIdx = (comp.venueIdx - 1 + dir) % #M.Env.VENUE_KEYS + 1
-      end
+      local row = envRows()[comp.envSection]
+      if row then stepEnvRow(row.id, (k == "right") and 1 or -1) end
     elseif k == "return" or k == "kpenter" or k == "space" then
       local pe = comp.pendingEnv
       if pe then
-        M.Env.save(M.Env.WEATHER_KEYS[comp.weatherIdx], M.Env.VENUE_KEYS[comp.venueIdx], M.Env.STADIUM_KEYS[comp.stadiumIdx])
+        M.Env.save(M.Env.WEATHER_KEYS[comp.weatherIdx], M.Env.VENUE_KEYS[comp.venueIdx], M.Env.STADIUM_KEYS[comp.stadiumIdx], M.Env.LIGHTING_KEYS[comp.lightIdx])
         if pe.req.league then
           comp.pendingStyle = pe
           comp.playStyleSel = (comp.league and comp.league.playMode == "manager") and 2 or 1
@@ -637,8 +672,8 @@ function love.keypressed(k)
   end
   if state == "settings" then
     if k == "escape" then state = "title"
-    elseif k == "up" then settingsSel = (settingsSel - 2) % 9 + 1
-    elseif k == "down" then settingsSel = settingsSel % 9 + 1
+    elseif k == "up" then settingsSel = (settingsSel - 2) % 10 + 1
+    elseif k == "down" then settingsSel = settingsSel % 10 + 1
     elseif k == "left" or k == "right" then
       local dir = (k == "right") and 0.1 or -0.1
       local key = ({ "master", "music", "crowd", "ball", "referee", "players", "commentary" })[settingsSel]
@@ -648,6 +683,10 @@ function love.keypressed(k)
         local cur = 1
         for i, v in ipairs(vk) do if v == Audio.commentaryVoice then cur = i end end
         Audio.set("commentaryVoice", vk[((cur - 1 + (k == "right" and 1 or -1)) % #vk) + 1])
+      elseif settingsSel == 10 then
+        local qk, cur = M.Env.CROWD_DETAILS, 1
+        for i, v in ipairs(qk) do if v == M.Env.crowdDetail then cur = i end end
+        M.Env.setCrowdDetail(qk[((cur - 1 + (k == "right" and 1 or -1)) % #qk) + 1])
       else
         Audio.set("commentaryEnabled", not Audio.commentaryEnabled)
       end
@@ -659,24 +698,36 @@ function love.keypressed(k)
     elseif k == "m" then Audio.set("muted", not Audio.muted) end
     return
   end
+  if state == "kickoff" and k == "escape" then
+    -- Esc unwinds one level: search -> filter -> opponent step -> team step -> main menu
+    if comp.searching then comp.searching = false; love.keyboard.setTextInput(false)
+    elseif comp.query ~= "" then comp.query, comp.nationSel = "", 1
+    else state = "title" end
+    return
+  end
   if k == "escape" then
     if state == "match" then
-      if paused then paused = false else paused = true; pauseSel = 1 end
-    elseif state == "prematch" then state = "bracket"
-    elseif state == "training_lessons" then state = "training_menu"
-    elseif state == "training_play" then Touch.highlightBtn = nil; Touch.reset(); state = "training_menu"
-    elseif state == "training_menu" or state == "training_done" then Touch.highlightBtn = nil; state = "title"
+      if paused then M.pauseAction(M.PauseMenu.key(match, "escape", M.pauseCtx())) else paused = true; pauseSel = 1 end
+    elseif state == "training_list" then state = "training_menu"
+    elseif state == "training_play" then comp.leaveTraining()
+    elseif state == "training_menu" then Touch.highlightBtn = nil; state = "title"
     elseif state == "title" then love.event.quit()
+    elseif state == "profile" then state = "squad"
+    elseif state == "squad" then state = squadView.back
     else state = "title" end
     return
   end
   local go = (k == "return" or k == "kpenter" or k == "space")
-  if state == "title" and (k == "up" or k == "down") then titleSel = (titleSel - 1 + (k == "down" and 1 or 4)) % 5 + 1
+  if state == "title" and (k == "up" or k == "down" or k == "left" or k == "right") then
+    titleSel = M.TitleUI.move(titleSel, k)
   elseif state == "title" and go then
-    if titleSel == 1 then comp.wcSel = 1; state = "worldcup_setup"
-    elseif titleSel == 2 then comp.leagueSetupSel = 1; state = "league_setup"
-    elseif titleSel == 3 then kickoffStage, comp.contIdx, comp.nationSel = "team", 1, 1; state = "kickoff"
-    elseif titleSel == 4 then state = "training_menu"
+    local id = M.TitleUI.ITEMS[titleSel].id
+    -- A saved World Cup / League opens setup on its RESUME row, so ENTER continues where you left off.
+    if id == "wc" then comp.wcSel = M.WC.hasSave() and 6 or 1; state = "worldcup_setup"
+    elseif id == "lg" then comp.leagueSetupSel = M.League.hasSave() and 7 or 1; state = "league_setup"
+    elseif id == "ko" then kickoffStage, comp.contIdx, comp.nationSel, comp.query = "team", 1, 1, ""; state = "kickoff"
+    elseif id == "tr" then M.TrainingUI.sel = 1; state = "training_menu"
+    elseif id == "dev" then toggleDevLab()
     else settingsSel = 1; state = "settings" end
   elseif state == "worldcup_setup" then
     local allN = M.Nations.all()
@@ -769,60 +820,20 @@ function love.keypressed(k)
     else
       love.keypressed("return")
     end
-  elseif state == "tourney_setup" then
-    local hasSave = Bracket.hasSave()
-    local maxRow = hasSave and 8 or 7
-    if k == "up" then comp.tourneySel = (comp.tourneySel - 2) % maxRow + 1
-    elseif k == "down" then comp.tourneySel = comp.tourneySel % maxRow + 1
-    elseif k == "left" or k == "right" then
-      local dir = (k == "right") and 1 or -1
-      local tc = comp.tourneyCfg
-      if comp.tourneySel == 1 then tc.nameIdx = (tc.nameIdx - 1 + dir) % #Bracket.PRESET_NAMES + 1
-      elseif comp.tourneySel == 2 then tc.teamCount = (tc.teamCount == 8) and 4 or 8
-      elseif comp.tourneySel == 3 then tc.halfIdx = (tc.halfIdx - 1 + dir) % #Match.HALF_OPTIONS + 1
-      elseif comp.tourneySel == 4 then tc.extraTime = not tc.extraTime
-      elseif comp.tourneySel == 5 then tc.diffIdx = (tc.diffIdx - 1 + dir) % #Match.DIFF_KEYS + 1
-      elseif comp.tourneySel == 6 then tc.teamIdx = (tc.teamIdx - 1 + dir) % #Teams + 1 end
-    elseif k == "r" or k == "x" then
-      comp.tourneyCfg.teamIdx = math.random(#Teams)
-    elseif go then
-      if hasSave and comp.tourneySel == 8 then
-        local loaded = Bracket.load(Teams)
-        if loaded then
-          bracket = loaded; user = loaded.user
-          for i, dk in ipairs(Match.DIFF_KEYS) do if dk == loaded.difficulty then diffIdx = i; break end end
-          state = "bracket"
-        end
-      elseif comp.tourneySel == 7 or comp.tourneySel <= 6 then
-        local tc = comp.tourneyCfg
-        user = Teams[tc.teamIdx]
-        diffIdx = tc.diffIdx
-        bracket = Bracket.new(Teams, user, {
-          name = Bracket.PRESET_NAMES[tc.nameIdx],
-          teamCount = tc.teamCount,
-          halfSecs = Match.HALF_OPTIONS[tc.halfIdx].secs,
-          extraTime = tc.extraTime,
-          difficulty = Match.DIFF_KEYS[tc.diffIdx],
-        })
-        bracket:save()
-        state = "bracket"
-      end
-    end
   elseif state == "league_setup" then
     local hasSave = M.League.hasSave()
     local maxRow = hasSave and 7 or 6
     local lc = comp.leagueCfg
-    local pool = (lc.useNations ~= false) and M.Nations.all() or Teams
+    local pool = M.Nations.all()
     if k == "up" then comp.leagueSetupSel = (comp.leagueSetupSel - 2) % maxRow + 1
     elseif k == "down" then comp.leagueSetupSel = comp.leagueSetupSel % maxRow + 1
     elseif k == "left" or k == "right" then
       local dir = (k == "right") and 1 or -1
       if comp.leagueSetupSel == 1 then
-        local modes = { {true, 8}, {true, 16}, {true, 20}, {false, 8} }
+        local sizes = { 8, 16, 20 }
         local ci = 1
-        for i, m in ipairs(modes) do if m[1] == (lc.useNations ~= false) and m[2] == (lc.size or 8) then ci = i; break end end
-        local nxt = modes[(ci - 1 + dir) % #modes + 1]
-        lc.useNations, lc.size, lc.teamIdx = nxt[1], nxt[2], 1
+        for i, n in ipairs(sizes) do if n == (lc.size or 8) then ci = i; break end end
+        lc.size, lc.teamIdx = sizes[(ci - 1 + dir) % #sizes + 1], 1
       elseif comp.leagueSetupSel == 2 then lc.playMode = (lc.playMode == "manager") and "player" or "manager"
       elseif comp.leagueSetupSel == 3 then lc.teamIdx = (lc.teamIdx - 1 + dir) % #pool + 1
       elseif comp.leagueSetupSel == 4 then lc.halfIdx = (lc.halfIdx - 1 + dir) % #Match.HALF_OPTIONS + 1
@@ -831,7 +842,7 @@ function love.keypressed(k)
       lc.teamIdx = math.random(#pool)
     elseif go then
       if hasSave and comp.leagueSetupSel == 7 then
-        local loaded = M.League.load(allSelectableTeams())
+        local loaded = M.League.load(M.Nations.all())
         if loaded then
           comp.league = loaded; user = loaded:userTeam()
           comp.leagueTab = loaded.completed and 5 or 1
@@ -843,7 +854,7 @@ function love.keypressed(k)
         user = pool[((lc.teamIdx - 1) % #pool) + 1] or pool[1]
         diffIdx = lc.diffIdx
         comp.league = M.League.new(pool, user, {
-          size = (lc.useNations ~= false) and (lc.size or 8) or 8,
+          size = lc.size or 8,
           halfSecs = Match.HALF_OPTIONS[lc.halfIdx].secs,
           difficulty = Match.DIFF_KEYS[lc.diffIdx],
           playMode = lc.playMode,
@@ -882,74 +893,53 @@ function love.keypressed(k)
         end
       end
     end
-  elseif state == "select" then
-    if k == "left" then sel = (sel - 2) % #Teams + 1
-    elseif k == "right" then sel = sel % #Teams + 1
-    elseif k == "up" then sel = (sel - 5) % #Teams + 1
-    elseif k == "down" then sel = (sel + 3) % #Teams + 1
-    elseif k == "d" then diffIdx = diffIdx % #Match.DIFF_KEYS + 1
-    elseif k == "r" or k == "x" then sel = math.random(#Teams)
-    elseif go then user = Teams[sel]; bracket = Bracket.new(Teams, user); state = "bracket" end
   elseif state == "kickoff" then
     local pool = currentKickoffPool()
+    local cols = M.TeamSelectUI.grid()
+    local per = M.TeamSelectUI.perPage()
+    if comp.searching then
+      -- typing goes through love.textinput; only editing / leaving keys are handled here
+      if k == "backspace" then comp.query = comp.query:sub(1, -2); comp.nationSel = 1
+      elseif go or k == "down" or k == "tab" then comp.searching = false; love.keyboard.setTextInput(false) end
+      return
+    end
+    if #pool == 0 and not (k == "slash" or k == "/" or k == "tab") then
+      if k == "backspace" then comp.query = "" end
+      return
+    end
     if k == "tab" then comp.contIdx = comp.contIdx % #M.WorldUI.CONT_TABS + 1; comp.nationSel = 1
+    elseif k == "/" or k == "slash" then comp.searching = true; love.keyboard.setTextInput(true)
+    elseif k == "backspace" then comp.query = ""; comp.nationSel = 1
+    elseif k == "pagedown" then comp.nationSel = math.min(#pool, (math.floor((comp.nationSel - 1) / per) + 1) * per + 1)
+    elseif k == "pageup" then comp.nationSel = math.max(1, (math.floor((comp.nationSel - 1) / per) - 1) * per + 1)
     elseif k == "left" then comp.nationSel = (comp.nationSel - 2) % #pool + 1
     elseif k == "right" then comp.nationSel = comp.nationSel % #pool + 1
-    elseif k == "up" then comp.nationSel = (comp.nationSel - 5) % #pool + 1
-    elseif k == "down" then comp.nationSel = (comp.nationSel + 3) % #pool + 1
+    elseif k == "up" then comp.nationSel = (comp.nationSel - 1 - cols) % #pool + 1
+    elseif k == "down" then comp.nationSel = (comp.nationSel - 1 + cols) % #pool + 1
     elseif k == "d" then diffIdx = diffIdx % #Match.DIFF_KEYS + 1
     elseif k == "r" then kickoffDrawIdx = kickoffDrawIdx % #Match.DRAW_RULE_KEYS + 1
     elseif k == "x" then
       comp.nationSel = math.random(#pool)
     elseif k == "h" then comp.kickoffHalfIdx = comp.kickoffHalfIdx % #Match.HALF_OPTIONS + 1
-    elseif go then
-      local picked = pool[comp.nationSel] or pool[1]
-      if kickoffStage == "team" then
-        kickoffUser, kickoffStage = picked, "opponent"
-      else
-        kickoffOpponent = (picked == kickoffUser) and cloneTeam(picked) or picked
-        openPowerPicker({ a = kickoffUser, b = kickoffOpponent }, true)
-      end
-    end
-  elseif state == "bracket" then
-    if go then
-      local m = bracket:userMatch()
-      if m then
-        preMatchDef = m
-        local home = (m.b == user) and m.b or m.a
-        themeIdx = Stadium.themeFor(home)
-        preSel = 1
-        state = "prematch"
-      end
-    elseif k == "d" then
-      diffIdx = diffIdx % #Match.DIFF_KEYS + 1
-    elseif k == "t" or k == "m" then
-      prevState = "bracket"; Hud.mgmtReset(); state = "mgmt"
-    end
-  elseif state == "prematch" then
-    if k == "up" then preSel = (preSel - 2) % 5 + 1
-    elseif k == "down" then preSel = preSel % 5 + 1
-    elseif k == "left" or k == "right" then
-      local dir = (k == "right") and 1 or -1
-      if preSel == 3 then
-        local fks = Match.FORMATION_KEYS; local fi = 1
-        for i, fk in ipairs(fks) do if fk == (user.formation or "4-4-2") then fi = i; break end end
-        user.formation = fks[(fi - 1 + dir) % #fks + 1]
-      elseif preSel == 4 then
-        themeIdx = (themeIdx - 1 + dir) % #Stadium.themes + 1
-      elseif preSel == 5 then
-        diffIdx = (diffIdx - 1 + dir) % #Match.DIFF_KEYS + 1
-      end
-    elseif go then
-      if preSel == 1 and preMatchDef then openPowerPicker(preMatchDef, false)
-      elseif preSel == 2 then prevState = "prematch"; Hud.mgmtReset(); state = "mgmt"
-      elseif preSel == 3 then
-        local fks = Match.FORMATION_KEYS; local fi = 1
-        for i, fk in ipairs(fks) do if fk == (user.formation or "4-4-2") then fi = i; break end end
-        user.formation = fks[fi % #fks + 1]
-      elseif preSel == 4 then themeIdx = themeIdx % #Stadium.themes + 1
-      elseif preSel == 5 then diffIdx = diffIdx % #Match.DIFF_KEYS + 1 end
-    end
+    elseif k == "i" then
+      local t = pool[comp.nationSel] or pool[1]
+      squadView.team, squadView.cursor, squadView.back = t, 1, "kickoff"
+      squadView.opp = (kickoffStage == "opponent") and kickoffUser or nil
+      state = "squad"
+    elseif k == "s" then kickoffStage = (kickoffStage == "team") and "opponent" or "team"
+    elseif k == "c" then M.confirmKickoffTeams()
+    elseif go then M.pickKickoffTeam(pool[comp.nationSel] or pool[1]) end
+  elseif state == "squad" and squadView.team then
+    local n = #squadView.team.squad
+    if k == "up" then squadView.cursor = (squadView.cursor - 2) % n + 1
+    elseif k == "down" then squadView.cursor = squadView.cursor % n + 1
+    elseif go then squadView.group = 1; state = "profile" end
+  elseif state == "profile" and squadView.team then
+    local n = #squadView.team.squad
+    if k == "left" then squadView.group = (squadView.group - 2) % 6 + 1
+    elseif k == "right" then squadView.group = squadView.group % 6 + 1
+    elseif k == "up" then squadView.cursor = (squadView.cursor - 2) % n + 1
+    elseif k == "down" then squadView.cursor = squadView.cursor % n + 1 end
   elseif state == "match" then
     if match and match.phase == "intro" then
       if go or k == "escape" then match:skipIntro(); M.Commentary.skipCurrent() end
@@ -964,45 +954,7 @@ function love.keypressed(k)
     end
     if k == "p" then paused = not paused; Touch.reset(); if paused then pauseSel = 1 end; return end
     if paused then
-      if k == "up" then pauseSel = (pauseSel - 2) % 8 + 1
-      elseif k == "down" then pauseSel = pauseSel % 8 + 1
-      elseif k == "left" or k == "right" then
-        local dir = (k == "right") and 1 or -1
-        if pauseSel == 4 then
-          local fks = Match.FORMATION_KEYS; local fi = 1
-          for i, fk in ipairs(fks) do if fk == (user.formation or "4-4-2") then fi = i; break end end
-          match:applyFormation(1, fks[(fi - 1 + dir) % #fks + 1])
-        elseif pauseSel == 5 then
-          local tks = Match.TACTIC_KEYS; local ti = 1
-          for i, tk in ipairs(tks) do if tk == user.tactic then ti = i; break end end
-          user.tactic = tks[(ti - 1 + dir) % #tks + 1]
-        elseif pauseSel == 6 then
-          diffIdx = (diffIdx - 1 + dir) % #Match.DIFF_KEYS + 1
-          match.difficulty = Match.DIFF_KEYS[diffIdx]
-        end
-      elseif go then
-        if pauseSel == 1 then paused = false
-        elseif pauseSel == 2 then prevState = "match"; Hud.mgmtReset(); state = "mgmt"
-        elseif pauseSel == 3 then
-          if replay:start(120) then paused = false end
-        elseif pauseSel == 4 then
-          local fks = Match.FORMATION_KEYS; local fi = 1
-          for i, fk in ipairs(fks) do if fk == (user.formation or "4-4-2") then fi = i; break end end
-          match:applyFormation(1, fks[fi % #fks + 1])
-        elseif pauseSel == 5 then
-          local tks = Match.TACTIC_KEYS; local ti = 1
-          for i, tk in ipairs(tks) do if tk == user.tactic then ti = i; break end end
-          user.tactic = tks[ti % #tks + 1]
-        elseif pauseSel == 6 then
-          diffIdx = diffIdx % #Match.DIFF_KEYS + 1
-          match.difficulty = Match.DIFF_KEYS[diffIdx]
-        elseif pauseSel == 7 then paused = false; state = comp.wcMode and "worldcup" or (comp.leagueMode and "league" or (kickoffMode and "title" or "bracket"))
-        elseif pauseSel == 8 then
-          subFocus, subCursor, subOutSlot, subBenchIndex, subStep = 1, 2, nil, 1, 1
-          subMessage = match:substitutionWindow() and "SELECT A STARTER TO REPLACE" or "AVAILABLE AT A STOPPAGE"
-          state = "subs"
-        end
-      end
+      M.pauseAction(M.PauseMenu.key(match, k, M.pauseCtx()))
       return
     end
     if comp.managerMode and not matchResult then
@@ -1023,6 +975,7 @@ function love.keypressed(k)
     if k == "q" or k == "c" then ev.switch = true end
     if k == "space" and not matchResult then ev.power = true end
     if k == "f" and not matchResult then ev.ability = true end
+    if k == "e" and not matchResult then ev.curve = true end     -- curled shot (touch: swipe down on SHOOT)
     if go and matchResult then
       if (matchResult.celeT or 0) < 2.2 then
         -- First tap/Enter during on-pitch post-match celebration skips straight to the result card!
@@ -1071,32 +1024,14 @@ function love.keypressed(k)
     elseif go and matchResult and kickoffMode then
       state = "kickoff_result"
     elseif go and matchResult then
-      bracket:simOthers()
-      if not bracket:userAlive() then bracket:save(); state = "out"
-      else
-        local champ = bracket:advance()
-        bracket:save()
-        if champ then
-          champion = champ
-          comp.trophyStyle = "cup"
-          comp.trophyTitle = "CUP CHAMPIONS!"
-          comp.trophySub = (bracket.name or "PIXEL CUP"):upper() .. " WINNERS"
-          comp.trophyNext = "title"
-          state = "champion"
-        else
-          state = "bracket"
-        end
-      end
+      state = "title"
     end
+  elseif (state == "training_menu" or state == "training_list") and M.TrainingUI.key(k) then
+    return
   elseif state == "training_play" and comp.training then
     local sess = comp.training
-    if k == "r" then M.Training.resetPositions(sess.match, sess); return end
-    if k == "b" and sess.mode == "freeroam" then M.Training.resetBall(sess.match); return end
-    if k == "tab" and sess.mode == "freeroam" then M.Training.cycleScenario(sess, 1); return end
-    if go and sess.mode == "tutorial" and sess.lessonSuccess then
-      if M.Training.advanceAfterSuccess(sess) then Touch.highlightBtn = nil; state = "training_done" end
-      return
-    end
+    if M.TrainingUI.playKey(sess, k, comp.trainingCallbacks) then return end
+    if k == "e" then ev.curve = true end
     if k == "s" then ev.passPressed = true end
     if k == "d" then ev.lob = true end
     if k == "a" then ev.shootPressed = true end
@@ -1104,7 +1039,6 @@ function love.keypressed(k)
   elseif state == "champion" and go then
     state = comp.trophyNext or "title"
     comp.trophyNext = nil
-  elseif state == "out" and go then state = "title"
   end
 end
 
@@ -1135,8 +1069,8 @@ local function handleMenuTap(x, y)
   local ox, oy, s = canvasRect(UW, UH)
   local ux, uy = (x - ox) / s, (y - oy) / s
   if state == "title" then
-    -- Deliberate hidden developer entry: 5 taps on top-right NEPALI TV badge within 3s opens Mobile Controls Preview
-    if ux >= UW - 86 and uy <= 40 then
+    -- Deliberate hidden developer entry: 5 taps on top-right PIXEL TV badge within 3s opens Mobile Controls Preview
+    if ux <= 190 and uy <= 64 then
       if tick - devTapT > 3.0 then devTapCount = 0 end
       devTapT = tick
       devTapCount = devTapCount + 1
@@ -1151,12 +1085,7 @@ local function handleMenuTap(x, y)
   end
   -- Shared mobile-first button registry handles all explicit < BACK, CONFIRM >, steppers & cards first!
   if M.MenuUI.tap(ux, uy) then return end
-  if state == "title" then
-    if uy >= 114 and uy <= 137 then titleSel = 1; love.keypressed("return")
-    elseif uy >= 139 and uy <= 162 then titleSel = 2; love.keypressed("return")
-    elseif uy >= 164 and uy <= 187 then titleSel = 3; love.keypressed("return")
-    elseif uy >= 189 and uy <= 214 then titleSel = 4; love.keypressed("return") end
-  elseif state == "worldcup_setup" then
+  if state == "worldcup_setup" then
     local hasSave = M.WC.hasSave()
     local rowH = hasSave and 22 or 24
     local row = math.floor((uy - 46) / (rowH + 4)) + 1
@@ -1176,17 +1105,6 @@ local function handleMenuTap(x, y)
     else
       love.keypressed("return")
     end
-  elseif state == "tourney_setup" then
-    local hasSave = Bracket.hasSave()
-    local rowH = hasSave and 20 or 22
-    local row = math.floor((uy - 34) / (rowH + 2)) + 1
-    local maxRow = hasSave and 8 or 7
-    if row >= 1 and row <= maxRow then
-      comp.tourneySel = row
-      if row >= 7 then love.keypressed("return")
-      elseif ux > UW * 0.55 then love.keypressed("right")
-      else love.keypressed("left") end
-    elseif uy > UH - 20 then state = "title" end
   elseif state == "league_setup" then
     local hasSave = M.League.hasSave()
     local rowH = hasSave and 18 or 20
@@ -1218,72 +1136,11 @@ local function handleMenuTap(x, y)
     elseif row == 6 then settingsSel = 6; Audio.adjust("sfx", 0.1)
     elseif row == 7 then settingsSel = 7; Audio.set("muted", not Audio.muted)
     elseif uy > 214 then state = "title" end
-  elseif state == "kitselect" then
-    local row = math.floor((uy - 43) / 34) + 1
-    if row >= 1 and row <= 4 then
-      kitRow = row
-      if ux > 300 then changeKitChoice(1) end
-    elseif uy > 220 then love.keypressed("return") end
-  elseif state == "envselect" then
-    if uy >= 32 and uy <= 54 and ux <= 260 then
-      comp.envSection = 1
-      if ux > 134 then love.keypressed("right") else love.keypressed("left") end
-    elseif uy >= 65 and uy <= 114 and ux <= 260 then
-      comp.envSection = 2
-      local row = (uy < 90) and 0 or 1
-      local col = math.max(0, math.min(2, math.floor((ux - 12) / 82)))
-      comp.weatherIdx = row * 3 + col + 1
-    elseif uy >= 126 and uy <= 216 and ux <= 260 then
-      comp.envSection = 3
-      local row = (uy < 172) and 0 or 1
-      local col = math.max(0, math.min(2, math.floor((ux - 12) / 82)))
-      comp.venueIdx = row * 3 + col + 1
-    elseif ux >= 264 or uy > UH - 22 then
-      love.keypressed("return")
-    end
   elseif state == "playstyle" then
     if uy >= 60 and uy <= 198 then
       local picked = (ux < UW / 2) and 1 or 2
       if comp.playStyleSel == picked then love.keypressed("return") else comp.playStyleSel = picked end
     elseif uy > UH - 26 then love.keypressed("return") end
-  elseif state == "kickoff" then
-    local pool = currentKickoffPool()
-    if uy >= 24 and uy <= 40 then
-      local nT = #M.WorldUI.CONT_TABS
-      comp.contIdx = math.max(1, math.min(nT, math.floor((ux - 8) / ((UW - 16) / nT)) + 1))
-      comp.nationSel = 1
-    elseif uy >= 42 and uy <= 186 then
-      local page = math.floor((comp.nationSel - 1) / 12)
-      local col = math.max(0, math.min(3, math.floor((ux - 10) / 104)))
-      local row = math.max(0, math.min(2, math.floor((uy - 43) / 47)))
-      local idx = page * 12 + row * 4 + col + 1
-      if pool[idx] then
-        if comp.nationSel == idx then love.keypressed("return") else comp.nationSel = idx end
-      end
-    elseif uy > UH - 22 then love.keypressed("return") end
-  elseif state == "select" then
-    local cw, ch, gapX, gapY = 82, 54, 16, 18
-    local gx0, gy0 = math.floor((UW - (4 * cw + 3 * gapX)) / 2), 62
-    for i = 1, #Teams do
-      local colI, rowI = (i - 1) % 4, math.floor((i - 1) / 4)
-      local tx, ty = gx0 + colI * (cw + gapX), gy0 + rowI * (ch + gapY)
-      if ux >= tx and ux <= tx + cw and uy >= ty and uy <= ty + ch then
-        if sel == i then love.keypressed("return") else sel = i end
-        return
-      end
-    end
-    if uy > UH - 24 then love.keypressed("d") end
-  elseif state == "bracket" then
-    if uy > UH - 24 and ux > UW * 0.40 and ux < UW * 0.65 then love.keypressed("t")
-    elseif uy > UH - 24 and ux >= UW * 0.65 then love.keypressed("d")
-    else love.keypressed("return") end
-  elseif state == "prematch" then
-    for i = 1, 5 do
-      local iy = 58 + (i - 1) * 29
-      if ux >= 18 and ux <= 188 and uy >= iy and uy <= iy + 24 then
-        preSel = i; love.keypressed("return"); return
-      end
-    end
   elseif state == "powerpicker" then
     for i = 1, #POWER_ABILITIES do
       local tx = 12 + (i - 1) * 136
@@ -1295,21 +1152,8 @@ local function handleMenuTap(x, y)
   elseif state == "match" and replay.active then
     replay:skip()
   if match and match.notifyOutOfPlayReplayEnd then match:notifyOutOfPlayReplayEnd() end
-  elseif state == "subs" then
-    if ux < 238 and uy >= 38 and uy < 204 then
-      subFocus, subCursor = 1, math.max(1, math.min(11, math.floor((uy - 38) / 15) + 1))
-      if subStep == 1 then love.keypressed("return") end
-    elseif ux >= 238 and uy >= 38 and uy < 190 then
-      subFocus, subBenchIndex = 2, math.max(1, math.min(#match.bench[1], math.floor((uy - 38) / 29) + 1))
-      if subStep == 2 then love.keypressed("return") end
-    elseif uy >= 206 then love.keypressed("c") end
   elseif state == "match" and paused then
-    for i = 1, 8 do
-      local iy = 34 + (i - 1) * 22
-      if ux >= 16 and ux <= 190 and uy >= iy and uy <= iy + 21 then
-        pauseSel = i; love.keypressed("return"); return
-      end
-    end
+    M.pauseAction(M.PauseMenu.pointer(match, "press", ux, uy, M.pauseCtx()))
   elseif state == "match" and comp.managerMode and not paused and not matchResult then
     if uy <= 32 and ux >= UW * 0.32 and ux <= UW * 0.68 then
       if ux < UW * 0.50 then love.keypressed("left") else love.keypressed("right") end
@@ -1320,7 +1164,7 @@ local function handleMenuTap(x, y)
     if uy > UH - 22 then love.keypressed("escape")
     elseif uy < 60 and ux > UW * 0.45 then love.keypressed("f")
     else love.keypressed("right") end
-  elseif state == "out" or state == "champion" then
+  elseif state == "champion" then
     love.keypressed("return")
   elseif state == "kickoff_result" then
     love.keypressed("return")
@@ -1337,7 +1181,7 @@ function love.touchpressed(id, x, y)
   if state == "training_play" and comp.training then
     local sw, sh = love.graphics.getDimensions()
     local ox, oy, s = canvasRect(VW, VH)
-    if M.TrainingUI.handlePlayTap(x, y, sw, sh, Touch.mobile, ox, oy, s) then return end
+    if M.TrainingUI.handlePlayTap(x, y, sw, sh, Touch.mobile, ox, oy, s, VW, VH) then return end
     Touch.touchpressed(id, x, y)
   elseif state == "match" and not comp.managerMode and not paused and not matchResult and not replay.active and match and match.phase ~= "intro" then
     Touch.touchpressed(id, x, y)
@@ -1348,14 +1192,24 @@ end
 
 function love.touchmoved(id, x, y)
   if state == "devlab" and DevLab.touchmoved then DevLab.touchmoved(id, x, y); return end
+  if state == "match" and paused then M.pausePointer("move", x, y); return end
   if state == "touch_preview" then TouchPreview.touchmoved(id, x, y); return end
   if (state == "match" or state == "training_play") and not paused then Touch.touchmoved(id, x, y) end
 end
 
-function love.touchreleased(id)
+function love.touchreleased(id, x, y)
   if state == "devlab" and DevLab.touchreleased then DevLab.touchreleased(id); return end
+  if state == "match" and paused then M.pausePointer("release", x or 0, y or 0) end
   if state == "touch_preview" then TouchPreview.touchreleased(id); return end
   Touch.touchreleased(id)
+end
+
+-- Text entry (team search). Desktop keyboards and the mobile soft keyboard both arrive here.
+function love.textinput(t)
+  if state == "kickoff" and comp.searching then
+    t = t:upper():gsub("[^%w ]", "")
+    if #comp.query + #t <= 16 then comp.query, comp.nationSel = comp.query .. t, 1 end
+  end
 end
 
 function love.mousepressed(x, y, btn)
@@ -1367,35 +1221,41 @@ function love.mousepressed(x, y, btn)
   if state == "training_play" and comp.training and btn == 1 then
     local sw, sh = love.graphics.getDimensions()
     local ox, oy, s = canvasRect(VW, VH)
-    if M.TrainingUI.handlePlayTap(x, y, sw, sh, Touch.mobile, ox, oy, s) then return end
+    if M.TrainingUI.handlePlayTap(x, y, sw, sh, Touch.mobile, ox, oy, s, VW, VH) then return end
   end
-  if Touch.enabled and not Touch.mobile and btn == 1 then
-    if (state == "match" or state == "training_play") and not paused and not matchResult then Touch.touchpressed("mouse", x, y)
-    else handleMenuTap(x, y) end
-  elseif btn == 1 and (state == "training_menu" or state == "training_lessons" or state == "training_done") then
-    handleMenuTap(x, y)
+  if btn ~= 1 then return end
+  if (state == "match" or state == "training_play") and not paused and not matchResult then
+    if Touch.enabled and not Touch.mobile then Touch.touchpressed("mouse", x, y) end
+  else
+    handleMenuTap(x, y)   -- menus: mouse clicks use the same hit rects as touch
   end
 end
 
 function love.mousemoved(x, y)
   if state == "devlab" and DevLab.mousemoved then DevLab.mousemoved(x, y); return end
+  if state == "match" and paused and love.mouse.isDown(1) then M.pausePointer("move", x, y); return end
   if state == "touch_preview" and love.mouse.isDown(1) then TouchPreview.touchmoved("mouse", x, y); return end
   if Touch.enabled and not Touch.mobile and (state == "match" or state == "training_play") and not paused then Touch.touchmoved("mouse", x, y) end
 end
 
 function love.mousereleased(x, y, btn)
   if state == "devlab" then DevLab.mousereleased(x, y, btn); return end
+  if state == "match" and paused and btn == 1 then M.pausePointer("release", x, y); return end
   if state == "touch_preview" and btn == 1 then TouchPreview.touchreleased("mouse"); return end
   if Touch.enabled and not Touch.mobile and btn == 1 then Touch.touchreleased("mouse") end
 end
 
-local function down(...) for _, k in ipairs{ ... } do if love.keyboard.isDown(k) then return true end end end
+local function down(...) for _, k in ipairs{ ... } do if love.keyboard.isDown(k) or M.padHeld[k] then return true end end end
 
 function love.update(dt)
   dt = math.min(dt, 1/30)
   if dev.on and dev.slow then dt = dt * 0.3 end
   tick = tick + dt
   M.MenuUI.update(dt)
+  if paused and state == "match" and match then
+    if not M.pauseOpen then M.PauseMenu.open(match); M.pauseOpen = true end
+    M.PauseMenu.update(dt)
+  else M.pauseOpen = false end
   Audio.update(dt, state, match, replay and replay.active or false)
   if state == "devlab" then DevLab.update(dt); return end
   if state == "touch_preview" then TouchPreview.update(dt); return end
@@ -1403,29 +1263,13 @@ function love.update(dt)
   if state == "training_play" and comp.training then
     local sess = comp.training
     local tm = sess.match
-    local input = {
-      mx = (down("right") and 1 or 0) - (down("left") and 1 or 0),
-      my = (down("down") and 1 or 0) - (down("up") and 1 or 0),
-      sprint = down("lshift", "rshift"),
-      ctrl = down("lctrl", "rctrl"),
-      pressDown = down("s"),
-      passDown = down("s") or ev.passPressed,
-      passPressed = ev.passPressed,
-      passUp = ev.passUp,
-      gkRush = down("x"),
-      shootDown = down("a") or ev.shootPressed,
-      shootPressed = ev.shootPressed,
-      tacklePressed = false,
-      throughDown = down("x"), throughUp = ev.throughUp,
-      pass = ev.pass, lob = ev.lob, through = ev.through,
-      shootUp = ev.shootUp, switch = ev.switch,
-    }
+    local input = M.desktopInput(down)
     ev = {}
     local wantPause
     input, wantPause = Touch.consumeInput(input, tm)
-    if wantPause then Touch.highlightBtn = nil; Touch.reset(); state = "training_menu"; return end
-    local lesson = M.Training.currentLesson(sess)
-    Touch.highlightBtn = (lesson and not sess.lessonSuccess) and lesson.highlightBtn or nil
+    if wantPause then comp.leaveTraining(); return end
+    local step = M.Training.currentStep(sess)
+    Touch.highlightBtn = (step and sess.phase == "play") and step.btn or nil
     M.Training.update(sess, dt, input)
     Audio.drainMatch(tm, cam.x + VW / 2, cam.y + VH / 2)
     -- Smooth camera tracking ball + controlled player
@@ -1474,29 +1318,45 @@ function love.update(dt)
       if match.phase == "over" then break end
     end
   else
-    local input = {
-      mx = (down("right") and 1 or 0) - (down("left") and 1 or 0),
-      my = (down("down") and 1 or 0) - (down("up") and 1 or 0),
-      sprint = down("lshift", "rshift"),
-      ctrl = down("lctrl", "rctrl"),
-      pressDown = down("s"),
-      passDown = down("s") or ev.passPressed,
-      passPressed = ev.passPressed,
-      passUp = ev.passUp,
-      gkRush = down("x"),
-      shootDown = down("a") or ev.shootPressed,
-      shootPressed = ev.shootPressed,
-      tacklePressed = false,
-      throughDown = down("x"), throughUp = ev.throughUp,
-      pass = ev.pass, lob = ev.lob, through = ev.through,
-      shootUp = ev.shootUp, switch = ev.switch, power = ev.power,
-      ability = ev.ability,
-    }
+    local input = M.desktopInput(down)
+    input.power, input.ability = ev.power, ev.ability
     ev = {}
     local wantPause
     input, wantPause = Touch.consumeInput(input, match)
     if wantPause then paused = not paused; Touch.reset(); pauseSel = 1; return end
-    match:update(dt, input)
+    -- Power-up cinematic: only when the ability WOULD fire (same check as activateAbility), else the match
+    -- handles the press as before (shows "keep possession" / "5 passes" messages).
+    if not powerCine and input.ability and match.phase == "play" and not match:abilityBlocked() then
+      local focus = Cine.focusPlayer(match)
+      powerCine = focus and Cine.start(match, match.selectedAbility, focus,
+        cam.x + VW / 2, cam.y + VH / 2, cam.zoom or 1, Render.Stadium25D.quality) or nil
+      if powerCine then
+        input.ability = nil
+        Touch.reset()
+        Audio.play("power_charge", 0.72, 0.80)
+      end
+    end
+    if not moment and not powerCine then
+      moment = Moments.poll(match)
+      if moment then Touch.reset() end
+    end
+    -- substitution notice: never holds play
+    if not M.subNotice then
+      M.subNotice = Moments.pollNotice(match)
+      if M.subNotice then Audio.play("substitution", 0.75); match:queueAudio("crowd_applause", 0.5, M.subNotice.inn) end
+    elseif Moments.stepNotice(M.subNotice, dt) then M.subNotice = nil end
+    if moment then
+      -- red card: already applied; hold play while the walk-off is shown (skip: enter/tap)
+      if input.passPressed or input.shootPressed or ev.skipMoment then Moments.skip(moment) end
+      if Moments.step(moment, match, dt) then moment = nil end
+    elseif powerCine then
+      -- controls are ignored during the sequence; the strike itself is the real activateAbility()
+      local sc = Cine.step(powerCine, match, dt)
+      if Cine.finished(powerCine) then powerCine, match._pose = nil, nil end
+      if sc > 0 then match:update(dt * sc, {}) end
+    else
+      match:update(dt, input)
+    end
     Audio.drainMatch(match, cam.x + VW / 2, cam.y + VH / 2)
     M.Commentary.observe(match, dt, Audio.muted and 0 or Audio.master)
   end
@@ -1543,7 +1403,7 @@ function love.update(dt)
   end
   cam.shakeT = math.max(0, (cam.shakeT or 0) - dt)
   cam.impact = math.max(0, (cam.impact or 0) - dt * 0.10)
-  if match.phase ~= "intro" then replay:record(match, dt) end
+  if match.phase ~= "intro" and not (powerCine and not powerCine.executed) then replay:record(match, dt) end
   if match.phase == "over" and not matchResult then finishMatch() end
   if matchResult then
     matchResult.celeT = (matchResult.celeT or 0) + dt
@@ -1626,8 +1486,9 @@ function love.update(dt)
       -- Render draws the ball at y - z, so center the camera on its projected position.
       fx, fy, lerpSpd = match.ball.x, match.ball.y - (match.ball.z or 0), 9
     end
-  elseif (match.powerKickCinematic or 0) > 0 and match.ctrl then
-    fx, fy, lerpSpd = match.ctrl.x, match.ctrl.y, 12
+  elseif (match.powerKickCinematic or 0) > 0 and (match.powerKicker or match.ctrl) then
+    local k = match.powerKicker or match.ctrl   -- the shooter, human or AI
+    fx, fy, lerpSpd = k.x, k.y, 12
   end
   local tx, ty = fx - VW/2, fy - VH/2
   cam.x = cam.x + (tx - cam.x)*math.min(1, dt*lerpSpd)
@@ -1641,6 +1502,19 @@ function love.update(dt)
   local zoomTarget = powerKickTrack and (cam.powerKick.t < 0.16 and 1.20 or 1.08)
     or (((match.powerKickCinematic or 0) > 0) and 1.20 or oopZoom)
   cam.zoom = (cam.zoom or 1) + (zoomTarget - (cam.zoom or 1)) * math.min(1, dt * 8)
+  cam.rot = 0
+  if moment then
+    local cx, cy, z = Moments.camera(moment)
+    local k = math.min(1, dt * 4)
+    cam.x = cam.x + (cx - VW / 2 - cam.x) * k
+    cam.y = cam.y + (cy - VH / 2 - cam.y) * k
+    cam.zoom = (cam.zoom or 1) + (z - (cam.zoom or 1)) * k
+  end
+  if powerCine then
+    -- cinematic owns the camera: eased push-in from wherever the camera was, then back out (no teleports)
+    local cx, cy, z, rot = Cine.camera(powerCine, match)
+    cam.x, cam.y, cam.zoom, cam.rot = cx - VW / 2, cy - VH / 2, z, rot
+  end
 end
 
 ---------------------------------------------------------------- drawing
@@ -1665,26 +1539,6 @@ end
 
 local function teamColor(t) return Color.hex(t.home.jersey) end
 
-local function drawTeamSprite(t, x, y, scale, view)
-  local idx; for i, tt in ipairs(Teams) do if tt == t then idx = i end end
-  local a = previews[idx]
-  if a then a:draw("idle", tick, x, y, scale, view or "front") end
-end
-
-local function drawKitPreview(kit, x, y)
-  love.graphics.setColor(Color.hex(kit.jersey)); love.graphics.rectangle("fill", x + 5, y, 22, 16)
-  love.graphics.rectangle("fill", x, y + 2, 6, 11); love.graphics.rectangle("fill", x + 26, y + 2, 6, 11)
-  if kit.jerseyStyle ~= "plain" then
-    love.graphics.setColor(Color.hex(kit.jersey2 or kit.jersey))
-    if kit.jerseyStyle == "hoops" then love.graphics.rectangle("fill", x + 5, y + 5, 22, 4)
-    elseif kit.jerseyStyle == "sleeves" then love.graphics.rectangle("fill", x, y + 2, 6, 11); love.graphics.rectangle("fill", x + 26, y + 2, 6, 11)
-    else love.graphics.rectangle("fill", x + 14, y, 4, 16) end
-  end
-  love.graphics.setColor(Color.hex(kit.shorts or kit.jersey)); love.graphics.rectangle("fill", x + 7, y + 17, 8, 8); love.graphics.rectangle("fill", x + 17, y + 17, 8, 8)
-  love.graphics.setColor(Color.hex(kit.socks or kit.jersey)); love.graphics.rectangle("fill", x + 8, y + 26, 5, 8); love.graphics.rectangle("fill", x + 19, y + 26, 5, 8)
-  love.graphics.setColor(1, 1, 1, 1)
-end
-
 local function drawUiCanvas(drawFn)
   M.MenuUI.begin()
   love.graphics.setCanvas(uiCanvas)
@@ -1698,124 +1552,13 @@ local function drawUiCanvas(drawFn)
   love.graphics.draw(uiCanvas, ox, oy, 0, s, s)
 end
 
--- Pixel night stadium backdrop for the SUPER SOCCER style Home Screen (426x240)
-local function drawHomeStadiumPix()
-  if M.Brand.drawCover("main_menu", 0, 0, UW, UH, { scrim = "left", dark = 0.85, alignX = 0.75 }) then
-    return true
-  end
-  if homeBgImg then
-    love.graphics.setColor(1, 1, 1, 1)
-    local iw, ih = homeBgImg:getDimensions()
-    love.graphics.draw(homeBgImg, 0, 0, 0, UW / iw, UH / ih)
-    -- Subtle bottom dark vignette for crisp menu text contrast
-    love.graphics.setColor(0.03, 0.05, 0.10, 0.32)
-    love.graphics.rectangle("fill", 0, 120, 260, 120)
-    -- Diagonal dark right-side controls overlay (just like SUPER SOCCER!)
-    love.graphics.setColor(0.03, 0.05, 0.10, 0.82)
-    love.graphics.polygon("fill", 296, 0, UW, 0, UW, UH, 220, UH)
-    love.graphics.setColor(0.20, 0.85, 0.95, 0.65)
-    love.graphics.line(296, 0, 220, UH)
-    return
-  end
-  -- Procedural fallback if assets/home_bg.png is absent
-  love.graphics.setColor(0.07, 0.09, 0.19, 1); love.graphics.rectangle("fill", 0, 0, UW, 110)
-  love.graphics.setColor(0.10, 0.15, 0.28, 1); love.graphics.rectangle("fill", 0, 56, UW, 54)
-  -- Pixel moon & twinkling stars
-  love.graphics.setColor(0.96, 0.98, 1, 1); love.graphics.circle("fill", 192, 22, 11)
-  love.graphics.setColor(0.96, 0.98, 1, 0.25); love.graphics.circle("fill", 192, 22, 16)
-  for _, st in ipairs{ {24,14},{78,18},{120,10},{152,24},{236,14},{268,26},{310,12},{370,18} } do
-    love.graphics.setColor(1, 1, 0.85, (math.floor(tick*3 + st[1]) % 2 == 0) and 1 or 0.4)
-    love.graphics.rectangle("fill", st[1], st[2], 2, 2)
-  end
-  -- City skyline silhouettes with lit yellow windows
-  local blds = { {18,52,24,42},{56,60,20,34},{214,56,22,38},{242,46,20,48},{266,64,24,30},{330,52,26,42} }
-  for _, b in ipairs(blds) do
-    love.graphics.setColor(0.05, 0.07, 0.14, 1); love.graphics.rectangle("fill", b[1], b[2], b[3], b[4])
-    love.graphics.setColor(0.98, 0.86, 0.24, 1)
-    for wy = b[2] + 4, b[2] + b[4] - 8, 7 do
-      for wx = b[1] + 4, b[1] + b[3] - 6, 6 do
-        if (wx + wy) % 3 ~= 0 then love.graphics.rectangle("fill", wx, wy, 2, 3) end
-      end
-    end
-  end
-  -- Glowing pixel floodlight towers
-  for _, fx in ipairs{ 34, 344 } do
-    love.graphics.setColor(0.18, 0.26, 0.36, 1); love.graphics.rectangle("fill", fx, 46, 5, 50)
-    love.graphics.setColor(0.24, 0.86, 0.90, 0.35); love.graphics.circle("fill", fx + 2, 34, 24)
-    love.graphics.setColor(0.92, 1, 1, 1); love.graphics.rectangle("fill", fx - 12, 24, 28, 16)
-    love.graphics.setColor(0.18, 0.34, 0.44, 1)
-    for gx = fx - 10, fx + 12, 5 do love.graphics.rectangle("fill", gx, 24, 1, 16) end
-    for gy = 28, 36, 4 do love.graphics.rectangle("fill", fx - 12, gy, 28, 1) end
-  end
-  -- Stadium tiered stands
-  love.graphics.setColor(0.08, 0.34, 0.44, 1); love.graphics.rectangle("fill", 0, 94, UW, 26)
-  for y = 96, 116, 4 do
-    love.graphics.setColor((y % 8 == 0) and { 0.12, 0.48, 0.56, 1 } or { 0.06, 0.24, 0.34, 1 })
-    love.graphics.rectangle("fill", 0, y, UW, 2)
-  end
-  -- Perspective mowed pixel pitch
-  love.graphics.setColor(0.12, 0.58, 0.24, 1); love.graphics.rectangle("fill", 0, 120, UW, 120)
-  for i = 0, 10, 2 do
-    love.graphics.setColor(0.16, 0.68, 0.28, 1)
-    love.graphics.rectangle("fill", 0, 120 + i * 11, UW, 11)
-  end
-  -- White pixel pitch lines & goal
-  love.graphics.setColor(0.96, 0.98, 0.96, 0.95)
-  love.graphics.polygon("line", 52, 122, 374, 122, 420, 232, 6, 232)
-  love.graphics.line(18, 168, 408, 168)
-  love.graphics.ellipse("line", 213, 168, 44, 14)
-  love.graphics.rectangle("line", 150, 122, 126, 24)
-  -- Track border with red/cyan stadium lights
-  love.graphics.setColor(0.12, 0.14, 0.22, 1); love.graphics.polygon("fill", 0, 224, UW, 224, UW, 240, 0, 240)
-  love.graphics.setColor(0.92, 0.20, 0.26, 1); love.graphics.rectangle("fill", 0, 222, UW, 2)
-  -- Diagonal dark right-side controls overlay (just like SUPER SOCCER!)
-  love.graphics.setColor(0.03, 0.05, 0.10, 0.84)
-  love.graphics.polygon("fill", 296, 0, UW, 0, UW, UH, 220, UH)
-  love.graphics.setColor(0.20, 0.85, 0.95, 0.55)
-  love.graphics.line(296, 0, 220, UH)
-end
-
-local function drawBracketPix()
-  Pix.ditherBg(UW, UH)
-  Pix.arcadeTitle((bracket.title or "NEPAL CUP") .. " · " .. bracket:name():upper(), 0, 10, 2, "center", UW)
-  local ms = bracket:matches()
-  local rowW, rowH = 360, 38
-  local y0 = (#ms == 1) and 92 or 40
-  for i, m in ipairs(ms) do
-    local x = math.floor((UW - rowW) / 2)
-    local y = y0 + (i - 1) * (rowH + 6)
-    Pix.box(x, y, rowW, rowH, { 0.07, 0.11, 0.19, 1 }, { 0.35, 0.55, 0.78, 1 })
-    for side, t in ipairs{ m.a, m.b } do
-      local isL = (side == 1)
-      love.graphics.setColor(teamColor(t))
-      love.graphics.rectangle("fill", isL and (x + 2) or (x + rowW - 8), y + 2, 6, rowH - 4)
-      local dim = (m.result and m.result.winner ~= t)
-      local colT = dim and { 0.45, 0.50, 0.60, 1 } or { 1, 1, 1, 1 }
-      local tx = isL and (x + 12) or (x + rowW/2 + 24)
-      local tw = rowW/2 - 36
-      Pix.print(Pix.fit(t.name, tw, 1, 1), tx, y + 6, 1, colT, isL and "left" or "right", tw, true)
-      Pix.print(("S%d A%d D%d"):format(t.rating.spd, t.rating.sht, t.rating.def), tx, y + 18, 1, { 0.55, 0.85, 1, 1 }, isL and "left" or "right", tw)
-      if t == user then
-        local bx = isL and tx or (tx + tw - 24)
-        love.graphics.setColor(0.98, 0.84, 0.16, 1); love.graphics.rectangle("fill", bx, y + 27, 24, 9)
-        Pix.print("YOU", bx, y + 28, 1, { 0.06, 0.08, 0.14, 1 }, "center", 24)
-      end
-    end
-    local mid = m.result and ("%d-%d"):format(m.result.ga, m.result.gb) or "VS"
-    Pix.arcadeTitle(mid, x, y + 11, 2, "center", rowW)
-  end
-  local diffName = Match.DIFFICULTIES[Match.DIFF_KEYS[diffIdx]].name:upper()
-  local halfMin = math.floor((bracket.halfSecs or 120) / 60)
-  Pix.box(0, UH - 20, UW, 20, { 0.05, 0.08, 0.14, 1 }, nil)
-  Pix.print("ENTER:PLAY  T:MGMT  D:" .. diffName .. "  " .. halfMin .. "M HALF", 0, UH - 13, 1, { 1, 0.92, 0.25, 1 }, "center", UW)
-end
 
 local function drawHUD()
   if paused then
-    drawUiCanvas(function() Hud.drawPausePix(match, pauseSel, diffIdx, #replay.buf >= 12) end)
+    drawUiCanvas(function() M.PauseMenu.draw(match, tick, M.pauseCtx()) end)
     return
   end
-  if match.phase == "setpiece" and match.setpiece and match.setpiece.stage and match.humans > 0 and match.setpiece.team == 1 then
+  if not moment and match.phase == "setpiece" and match.setpiece and match.setpiece.stage and match.humans > 0 and match.setpiece.team == 1 then
     local sp = match.setpiece
     local title = (sp.kind == "corner") and "CORNER KICK" or "FREE KICK"
     local stepTxt, col = "1/3 AIM DIRECTION  -  TAP SHOOT", { 1, 0.92, 0.25, 1 }
@@ -1848,51 +1591,148 @@ local function drawHUD()
       "F2 slow-mo  F3 goal(you)  F4 goal(them)  F5 skip to period end",
       "F6 freeze AI  F7 hitboxes  F8 next stadium  F9 reset ball  F10 dev lab",
     }
-    love.graphics.setColor(0, 0, 0, 0.7); love.graphics.rectangle("fill", 8, 90, 560, 24 + #lines*20)
+    for _, l in ipairs(M.SkillInspector.lines(match, M.SkillInput)) do lines[#lines + 1] = l end
+    love.graphics.setColor(0, 0, 0, 0.7); love.graphics.rectangle("fill", 8, 90, 700, 24 + #lines*20)
     love.graphics.setFont(fonts.s); love.graphics.setColor(0.4, 1, 0.5, 1)
     for i, l in ipairs(lines) do love.graphics.print(l, 16, 96 + (i-1)*20) end
     love.graphics.setColor(1, 1, 1, 1)
   end
 end
 
-local function drawSubstitutionsPix()
-  love.graphics.setColor(0.04, 0.07, 0.13, 1); love.graphics.rectangle("fill", 0, 0, UW, UH)
-  Pix.box(0, 0, UW, 25, { 0.07, 0.11, 0.19, 1 }, nil)
-  Pix.arcadeTitle("SUBSTITUTIONS", 8, 5, 2, "left")
-  Pix.print((match.substitutionsUsed[1] or 0) .. "/3 USED   " .. (#match.bench[1]) .. " ON BENCH",
-    UW - 8, 9, 1, { 1, 0.92, 0.25, 1 }, "right", 184, true)
-  Pix.box(6, 31, 226, 173, { 0.07, 0.11, 0.18, 1 }, { 0.35, 0.54, 0.76, 1 })
-  Pix.box(238, 31, 182, 173, { 0.07, 0.11, 0.18, 1 }, { 0.35, 0.54, 0.76, 1 })
-  Pix.print("STARTING XI", 12, 36, 1, { 0.42, 0.90, 1, 1 }, "left", nil, true)
-  Pix.print("BENCH", 245, 36, 1, { 0.42, 0.90, 1, 1 }, "left", nil, true)
-  for i = 1, Match.TEAM_SIZE do
-    local p, y = match:get(1, i), 49 + (i - 1) * 13
-    local selected = (subFocus == 1 and subCursor == i) or (subOutSlot == i)
-    if selected then
-      love.graphics.setColor(subOutSlot == i and { 0.13, 0.48, 0.28, 1 } or { 0.12, 0.34, 0.55, 1 })
-      love.graphics.rectangle("fill", 9, y - 1, 220, 13)
-    end
-    local col = p.dismissed and { 0.50, 0.52, 0.58, 1 } or { 0.94, 0.96, 1, 1 }
-    Pix.print(("%2d %s"):format(p.num or i, p.role), 12, y + 2, 1, { 0.35, 0.88, 1, 1 })
-    Pix.print(Pix.fit(p.name or "PLAYER", 158, 1, 1), 58, y + 2, 1, col)
-    Pix.print(tostring(p.ovr or math.floor((p.pas + p.defStat + p.shtStat) / 3)), 222, y + 2, 1,
-      { 1, 0.90, 0.30, 1 }, "right", 18)
+-- Power loadouts for a World Cup match: { [1] = human slots, [2] = AI slots }, { [2] = AI personality }.
+function M.wcPowers(opponent, ability, diffKey)
+  local human = (ability == "power_kick") and M.PowerProg.matchLoadout(M.PowerProfile.get()) or {}
+  local ai, persona = M.PowerProg.aiLoadout(opponent.tactic, diffKey, opponent.id or 1)
+  return { human, ai }, { nil, persona }
+end
+
+-- Fold a finished World Cup match into account / power progression (every WC match counts, once per fixture).
+function M.recordWorldCupPowers(fixture, goalsUser, goalsOpp)
+  local wc = comp.wc
+  local key = ("wc-%s-%s-%s-%s-%s"):format(wc.userId, wc.stage, wc.groupDay or 0, fixture.homeId, fixture.awayId)
+  local s1, s2, trailed = 0, 0, false
+  for _, g in ipairs(match.goalLog or {}) do
+    if g.team == 1 then s1 = s1 + 1 else s2 = s2 + 1 end
+    if s2 > s1 then trailed = true end
   end
-  for i, p in ipairs(match.bench[1]) do
-    local y = 51 + (i - 1) * 29
-    if subFocus == 2 and subBenchIndex == i then
-      love.graphics.setColor({ 0.12, 0.34, 0.55, 1 }); love.graphics.rectangle("fill", 241, y - 3, 176, 25)
-    end
-    Pix.print(("%2d %s"):format(p.num or 0, p.role), 245, y, 1, { 0.35, 0.88, 1, 1 })
-    Pix.print(Pix.fit(p.name or "RESERVE", 166, 1, 1), 245, y + 10, 1, { 0.94, 0.96, 1, 1 })
-    Pix.print(("SPD %d  PAS %d  DEF %d"):format(p.spd or 0, p.pas or 0, p.defStat or 0),
-      245, y + 19, 1, { 0.68, 0.76, 0.88, 1 })
+  local events = {}
+  for _, ev in ipairs(match.powerLog or {}) do if ev.team == 1 then events[#events + 1] = ev end end
+  local profile = M.PowerProfile.get()
+  comp.powerReport = M.PowerProg.recordWorldCupMatch(profile, { key = key, goalsFor = goalsUser, goalsAgainst = goalsOpp,
+    trailed = trailed, stats = match.stats[1], powerEvents = events })
+  if comp.powerReport.counted then M.PowerProfile.save(profile) end
+end
+
+-- In-match pause menu (src/ui/pause/*). Context + action mapping live here so love.draw / keypressed
+-- only make one call each (they sit at LuaJIT's upvalue limit).
+M.PauseMenu = require("src.ui.pause.pause_menu")
+M.SkillInput = require("src.input.skill_input")
+M.SkillInspector = require("src.developer.inspectors.skill_inspector")
+function M.pauseCtx()
+  local ks = current and current.kitSelection
+  local function hc(h, fb) return h and Color.hex(h) or fb end
+  local tc = hc(ks and ks.home and ks.home.jersey, teamColor(match.teams[1]))
+  local lum = 0.3 * tc[1] + 0.59 * tc[2] + 0.11 * tc[3]
+  return {
+    diffName = Match.DIFFICULTIES[Match.DIFF_KEYS[diffIdx]].name:upper(),
+    hasReplay = #replay.buf >= 12,
+    teamCol = tc, textCol = (lum > 0.62) and { 0.05, 0.05, 0.08, 1 } or { 1, 1, 1, 1 },
+    gkCol = hc(ks and ks.gkHome and ks.gkHome.jersey, { 0.95, 0.85, 0.2, 1 }),
+    oppCol = hc(ks and ks.away and ks.away.jersey, teamColor(match.teams[2])),
+  }
+end
+-- Keyboard + gamepad -> one input table (match and Training Ground). Touch is merged after this
+-- by Touch.consumeInput. Skill moves: ev.skill (double Shift / double RB) or a right-stick flick.
+M.padHeld, M.padBtn, M.padFlick = {}, {}, {}
+function M.desktopInput(down)
+  local input = {
+    mx = (down("right") and 1 or 0) - (down("left") and 1 or 0),
+    my = (down("down") and 1 or 0) - (down("up") and 1 or 0),
+    sprint = down("lshift", "rshift"),
+    ctrl = down("lctrl", "rctrl"),
+    pressDown = down("s"),
+    passDown = down("s") or ev.passPressed,
+    passPressed = ev.passPressed,
+    passUp = ev.passUp,
+    gkRush = down("x"),
+    shootDown = down("a") or ev.shootPressed,
+    shootPressed = ev.shootPressed,
+    tacklePressed = false,
+    throughDown = down("x"), throughUp = ev.throughUp,
+    pass = ev.pass, lob = ev.lob, through = ev.through,
+    shootUp = ev.shootUp or ev.curve, switch = ev.switch,
+    shootMode = ev.curve and "curve" or nil,
+  }
+  local js = love.joystick and love.joystick.getJoysticks()[1]
+  local SI = M.SkillInput
+  if js and js:isGamepad() then
+    local lx, ly = SI.deadZone(js:getGamepadAxis("leftx"), js:getGamepadAxis("lefty"))
+    if lx ~= 0 or ly ~= 0 then input.mx, input.my = lx, ly end
+    if js:getGamepadAxis("triggerright") > 0.4 then input.sprint = true end
+    local fx, fy = SI.flick(M.padFlick, js:getGamepadAxis("rightx"), js:getGamepadAxis("righty"), love.timer.getTime())
+    if fx then input.skillDir, input.skillDevice = { fx, fy }, "controller" end
   end
-  local msg = subMessage ~= "" and subMessage or (match:substitutionWindow() and "SELECT STARTER, THEN BENCH PLAYER" or "WAIT FOR A MATCH STOPPAGE")
-  Pix.box(6, 208, UW - 12, 15, { 0.05, 0.08, 0.14, 1 }, { 0.20, 0.38, 0.58, 1 })
-  Pix.print(Pix.fit(msg:upper(), UW - 24, 1, 1), 12, 212, 1, { 1, 0.92, 0.25, 1 }, "left", UW - 24, true)
-  Pix.print("ARROWS SELECT  TAB SIDE  ENTER PICK/CONFIRM  ESC BACK", 0, 230, 1,
-    { 0.70, 0.82, 0.96, 1 }, "center", UW)
+  if ev.skill then
+    local dx, dy = 0, 0
+    if ev.skill ~= "pad_r3" then dx, dy = SI.direction(input.mx, input.my) end
+    input.skillDir, input.skillDevice = { dx, dy }, (ev.skill == "pad_r3") and "controller" or ev.skill
+  end
+  return input
+end
+
+-- Gamepad buttons replay the matching keyboard key, so every screen and action works unchanged.
+local PAD_PLAY = { a = "s", b = "a", x = "d", y = "x", leftshoulder = "q", rightshoulder = "lshift",
+  start = "escape", back = "escape", dpup = "up", dpdown = "down", dpleft = "left", dpright = "right" }
+local PAD_MENU = { a = "return", b = "escape", x = "space", start = "return", back = "escape",
+  dpup = "up", dpdown = "down", dpleft = "left", dpright = "right", leftshoulder = "tab", rightshoulder = "tab" }
+function love.gamepadpressed(_, btn)
+  local play = (state == "match" or state == "training_play") and not paused
+  if btn == "rightstick" and play then ev.skill = "pad_r3"; return end
+  local k = (play and PAD_PLAY or PAD_MENU)[btn]
+  if not k then return end
+  M.padBtn[btn], M.padHeld[k] = k, true
+  love.keypressed(k, k, false)
+end
+function love.gamepadreleased(_, btn)
+  local k = M.padBtn[btn]
+  if not k then return end
+  M.padBtn[btn], M.padHeld[k] = nil, nil
+  love.keyreleased(k)
+end
+
+function M.pausePointer(kind, x, y)
+  local ox, oy, s = canvasRect(UW, UH)
+  M.pauseAction(M.PauseMenu.pointer(match, kind, (x - ox) / s, (y - oy) / s, M.pauseCtx()))
+end
+function M.pauseAction(a)
+  if not a then return end
+  if a == "resume" then paused = false; Touch.reset()
+  elseif a == "quit" then paused = false; state = comp.wcMode and "worldcup" or (comp.leagueMode and "league" or "title")
+  elseif a == "replay" then if replay:start(120) then paused = false end
+  elseif a == "touch" then prevState = "match"; TouchPreview.enter(true); state = "touch_preview"
+  elseif a == "diff+" or a == "diff-" then
+    diffIdx = (diffIdx - 1 + ((a == "diff+") and 1 or -1)) % #Match.DIFF_KEYS + 1
+    match.difficulty = Match.DIFF_KEYS[diffIdx]
+  end
+end
+
+-- Main menu cards (kept out of love.draw, which is at LuaJIT's 60-upvalue limit).
+function M.drawTitleCards()
+  local wcSave, lgSave = M.WC.hasSave(), M.League.hasSave()
+  M.TitleUI.draw(titleSel, { wcSave = wcSave, lgSave = lgSave, wcLine = "CONTINUE CUP", lgLine = "CONTINUE SEASON" },
+    function(i) titleSel = i; love.keypressed("return") end)
+end
+
+-- Squad list / player profile screens (data comes from the player database via team.squad).
+function M.drawSquadScreens()
+  local t = squadView.team
+  if not t then return end
+  if state == "squad" then
+    M.SquadUI.drawSquad(t, squadView.cursor, squadView.opp, function(i) squadView.cursor = i end)
+  else
+    local p = t.squad[squadView.cursor]
+    if p then M.SquadUI.drawProfile(p, t, squadView.group, function(i) squadView.group = i end) end
+  end
 end
 
 function love.draw()
@@ -1912,7 +1752,7 @@ function love.draw()
   elseif state == "settings" then
     drawUiCanvas(function()
       Pix.ditherBg(UW, UH)
-      Pix.arcadeTitle("AUDIO SETTINGS", 0, 20, 2, "center", UW)
+      Pix.arcadeTitle("SETTINGS", 0, 20, 2, "center", UW)
       local opts = Audio.settings()
       local rows = {
         { "MASTER VOLUME", opts.master, "master" },
@@ -1924,14 +1764,23 @@ function love.draw()
         { "COMMENTARY VOL", opts.commentary, "commentary" },
         { "COMM VOICE", 0, "voice" },
         { "COMMENTARY", opts.commentaryEnabled and 1 or 0, "comm_on" },
+        { "CROWD DETAIL", 0, "crowd_detail" },
       }
       for i, row in ipairs(rows) do
-        local y = 38 + (i - 1) * 19
+        local y = 38 + (i - 1) * 17
         local active = settingsSel == i
-        Pix.box(42, y, 342, 18, active and { 0.12, 0.30, 0.48, 1 } or { 0.06, 0.09, 0.16, 0.96 },
+        Pix.box(42, y, 342, 16, active and { 0.12, 0.30, 0.48, 1 } or { 0.06, 0.09, 0.16, 0.96 },
           active and { 1, 0.88, 0.24, 1 } or { 0.30, 0.48, 0.70, 1 })
         Pix.print(row[1], 50, y + 5, 1, { 0.94, 0.96, 1, 1 }, "left", nil, true)
-        if row[3] == "voice" then
+        if row[3] == "crowd_detail" then
+          local lbl = M.Env.crowdDetail:upper() .. (M.Env.crowdDetail == "low" and " (SIMPLE)" or "")
+          Pix.print("< " .. lbl .. " >", 165, y + 5, 1, { 0.35, 0.94, 1, 1 }, "right", 210, true)
+          if M.MenuUI.isMobile() then
+            M.MenuUI.button("set_cd", 264, y + 1, 88, 16, lbl, function()
+              settingsSel = 10; love.keypressed("right")
+            end)
+          end
+        elseif row[3] == "voice" then
           local vDef = M.Commentary.VOICES[opts.commentaryVoice] or M.Commentary.VOICES.peter
           local lbl = vDef.name .. " [" .. (opts.commentaryLang or "en"):upper() .. "]"
           Pix.print(lbl, 165, y + 5, 1, { 0.35, 0.94, 1, 1 }, "right", 210, true)
@@ -1980,168 +1829,31 @@ function love.draw()
     end)
   elseif state == "title" then
     drawUiCanvas(function()
-      local premium = drawHomeStadiumPix()
-      if not (premium and M.Brand.drawLogo("primary", 14, 18, 250, 78, 0, 0.5)) then
-        Pix.arcadeTitle("PIXEL", 28, 22, 4, "left")
-        Pix.arcadeTitle("SOCCER", 24, 58, 4, "left")
-        Pix.print("WORLD EDITION 26", 30, 94, 1, { 0.98, 0.88, 0.28, 1 }, "left", nil, true)
-      end
-
-      -- NEPALI TV pixel badge top-right
-      Pix.box(UW - 76, 8, 68, 12, { 0.94, 0.96, 0.98, 1 }, { 0.04, 0.05, 0.09, 1 })
-      Pix.print("NEPALI TV", UW - 76, 11, 1, { 0.06, 0.08, 0.14, 1 }, "center", 68)
-      Pix.box(UW - 36, 22, 28, 10, { 0.863, 0.078, 0.235, 1 }, nil)
-      Pix.print("LIVE", UW - 36, 24, 1, { 1, 1, 1, 1 }, "center", 28)
-
-      if M.MenuUI.isMobile() then
-        -- Mobile-First Main Menu: 5 large, generously spaced touch cards (including Training Ground!)
-        local cards = {
-          { id = "m_wc",  lbl = "WORLD CUP",    sub = "32 / 48 NATIONS",   style = "accent",  idx = 1 },
-          { id = "m_lg",  lbl = "WORLD LEAGUE", sub = "8 / 16 / 20 TEAMS", style = "primary", idx = 2 },
-          { id = "m_ko",  lbl = "KICK OFF",     sub = "QUICK MATCH",       style = "default", idx = 3 },
-          { id = "m_tr",  lbl = "TRAINING",     sub = "TUTORIAL & PRACTICE", style = "primary", idx = 4 },
-          { id = "m_set", lbl = "SETTINGS",     sub = "AUDIO & OPTIONS",   style = "default", idx = 5 },
-        }
-        for i, c in ipairs(cards) do
-          local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
-          local bw = (i == 5) and 388 or 190
-          local bx = (i == 5) and 18 or (18 + col * 198)
-          local by, bh = 104 + row * 44, 38
-          M.MenuUI.button(c.id, bx, by, bw, bh, c.lbl, function()
-            titleSel = c.idx; love.keypressed("return")
-          end, { style = c.style, scale = 1 })
-          Pix.print(c.sub, bx, by + 25, 1, { 0.80, 0.92, 1, 0.90 }, "center", bw)
-        end
-      else
-        -- Desktop Classic SNES Arcade Menu + Keycap Controls
-        local bob = math.floor(math.sin(tick * 6) * 2)
-        local ys = { 108, 130, 152, 174, 196 }
-        Pix.ballIcon(18, (ys[titleSel] or 108) - 1 + bob, 2)
-        Pix.arcadeTitle("WORLD CUP", 44, ys[1], 2, "left", nil,
-          titleSel == 1 and { 0.40, 0.82, 1, 1 } or { 0.60, 0.66, 0.76, 1 },
-          titleSel == 1 and { 0.12, 0.44, 0.94, 1 } or { 0.18, 0.24, 0.34, 1 })
-        Pix.arcadeTitle("WORLD LEAGUE", 44, ys[2], 2, "left", nil,
-          titleSel == 2 and { 1.00, 0.86, 0.26, 1 } or { 0.60, 0.66, 0.76, 1 },
-          titleSel == 2 and { 0.78, 0.36, 0.06, 1 } or { 0.18, 0.24, 0.34, 1 })
-        Pix.arcadeTitle("KICK OFF", 44, ys[3], 2, "left", nil,
-          titleSel == 3 and { 0.40, 0.94, 0.58, 1 } or { 0.60, 0.66, 0.76, 1 },
-          titleSel == 3 and { 0.10, 0.42, 0.22, 1 } or { 0.18, 0.24, 0.34, 1 })
-        Pix.arcadeTitle("TRAINING", 44, ys[4], 2, "left", nil,
-          titleSel == 4 and { 0.38, 0.98, 0.84, 1 } or { 0.60, 0.66, 0.76, 1 },
-          titleSel == 4 and { 0.06, 0.48, 0.44, 1 } or { 0.18, 0.24, 0.34, 1 })
-        Pix.arcadeTitle("SETTINGS", 44, ys[5], 2, "left", nil,
-          titleSel == 5 and { 0.86, 0.70, 1.00, 1 } or { 0.60, 0.66, 0.76, 1 },
-          titleSel == 5 and { 0.38, 0.18, 0.62, 1 } or { 0.18, 0.24, 0.34, 1 })
-        if math.floor(tick * 2) % 2 == 0 then
-          Pix.print("UP/DOWN SELECT  ENTER", 28, 220, 1, { 1, 0.94, 0.30, 1 }, "left", nil, true)
-        end
-
-        Pix.print("CONTROLS", 296, 86, 1, { 0.55, 0.88, 1, 1 }, "center", 116, true)
-        Pix.keycap("^", 322, 106, 18, 16)
-        Pix.keycap("<", 301, 125, 18, 16)
-        Pix.keycap("V", 322, 125, 18, 16)
-        Pix.keycap(">", 343, 125, 18, 16)
-        Pix.keycap("S", 374, 106, 18, 16, { 0.84, 0.14, 0.22, 1 })
-        Pix.keycap("D", 396, 114, 18, 16, { 0.84, 0.14, 0.22, 1 })
-        Pix.keycap("A", 374, 126, 18, 16, { 0.84, 0.14, 0.22, 1 })
-        Pix.keycap("X", 396, 134, 18, 16, { 0.84, 0.14, 0.22, 1 })
-        Pix.print("S:PASS  A:SHOOT", 282, 164, 1, { 0.92, 0.96, 1, 1 }, "center", 136, true)
-        Pix.print("D:LOB  HOLD X:THRU", 282, 178, 1, { 0.92, 0.96, 1, 1 }, "center", 136, true)
-        Pix.print("SHIFT:SPRINT",    282, 192, 1, { 1, 0.90, 0.30, 1 }, "center", 136, true)
-      end
+      M.drawTitleCards()
     end)
-  elseif state == "prematch" and preMatchDef then
-    -- Redesigned 16-bit MATCHDAY Pre-Game screen (clean dark-navy broadcast + zero-overlap sprites!)
-    drawUiCanvas(function()
-      love.graphics.setColor(0.05, 0.08, 0.14, 1); love.graphics.rectangle("fill", 0, 0, UW, UH)
-      love.graphics.setColor(0.08, 0.12, 0.20, 0.6)
-      for y = 0, UH, 4 do love.graphics.rectangle("fill", 0, y, UW, 2) end
-
-      local a, b = preMatchDef.a, preMatchDef.b
-      if b == user then a, b = b, a end
-      local cA, cB = teamColor(a), teamColor(b)
-      local tacA = (Match.TACTICS[a.tactic] and Match.TACTICS[a.tactic].name or "COUNTER"):sub(1, 9):upper()
-      local tacB = (Match.TACTICS[b.tactic] and Match.TACTICS[b.tactic].name or "COUNTER"):sub(1, 9):upper()
-
-      -- Top broadcast fixture header bar
-      Pix.box(0, 0, UW, 40, { 0.07, 0.11, 0.19, 1 }, nil)
-      love.graphics.setColor(0.863, 0.078, 0.235, 1); love.graphics.rectangle("fill", 0, 39, UW/2, 2)
-      love.graphics.setColor(0.000, 0.220, 0.576, 1); love.graphics.rectangle("fill", UW/2, 39, UW/2, 2)
-      Pix.print(Pix.fit("NEPAL CUP  -  " .. bracket:name():upper(), UW - 12, 1)[1], 0, 4, 1, { 0.65, 0.84, 1, 1 }, "center", UW)
-
-      -- Home vs Away banner strips
-      love.graphics.setColor(cA); love.graphics.rectangle("fill", 12, 15, 174, 19)
-      love.graphics.setColor(cB); love.graphics.rectangle("fill", UW - 186, 15, 174, 19)
-      local an = Pix.fit(a.name:upper(), 132, 1, 1)
-      local bn = Pix.fit(b.name:upper(), 132, 1, 1)
-      Pix.print(an, 16, 21, 1, { 1, 1, 1, 1 }, "left", 132, true)
-      Pix.print(tostring(Hud.teamOvr(a)), 154, 21, 1, { 1, 0.94, 0.25, 1 }, "right", 28, true)
-      Pix.print(tostring(Hud.teamOvr(b)), UW - 182, 21, 1, { 1, 0.94, 0.25, 1 }, "left", 28, true)
-      Pix.print(bn, UW - 148, 21, 1, { 1, 1, 1, 1 }, "right", 132, true)
-      Pix.arcadeTitle("VS", 0, 17, 2, "center", UW)
-
-      -- Left Panel: 5 crisp chunky action rows with < > indicators
-      local pItems = {
-        "KICK OFF",
-        "GAME PLAN (XI)",
-        "FORM  <" .. (user.formation or "4-4-2") .. ">",
-        "PITCH <" .. Stadium.themes[themeIdx].name:sub(1, 8):upper() .. ">",
-        "LEVEL <" .. Match.DIFFICULTIES[Match.DIFF_KEYS[diffIdx]].name:sub(1, 8):upper() .. ">",
-      }
-      Pix.box(12, 48, 184, 164, { 0.07, 0.11, 0.18, 1 }, { 0.35, 0.54, 0.76, 1 }, { 0.863, 0.078, 0.235, 1 })
-      for i, lbl in ipairs(pItems) do
-        local iy = 58 + (i - 1) * 29
-        local act = (i == preSel)
-        local isKick = (i == 1)
-        local fill = act and (isKick and { 0.12, 0.46, 0.26, 1 } or { 0.12, 0.36, 0.58, 1 }) or { 0.10, 0.15, 0.24, 1 }
-        local bdr  = act and { 1, 0.92, 0.22, 1 } or { 0.20, 0.28, 0.42, 1 }
-        Pix.box(18, iy, 172, 24, fill, bdr)
-        if act then Pix.ballIcon(21, iy + 7, 1) end
-        local fitted = Pix.fit(lbl, act and 146 or 162, 1, 1)
-        Pix.print(fitted, act and 35 or 26, iy + 9, 1, act and { 1, 0.94, 0.30, 1 } or { 0.92, 0.96, 1, 1 }, "left", nil, true)
-      end
-
-      -- Right Panel: Clean Stadium Preview Box with properly scaled Home & Away players (scale=2, zero overlap!)
-      local rx, ry, rw, rh = 204, 48, 210, 164
-      Pix.box(rx, ry, rw, rh, { 0.07, 0.11, 0.18, 1 }, { 0.35, 0.54, 0.76, 1 })
-      -- Mini night stadium sky + mowed green pixel turf strip inside right panel
-      love.graphics.setColor(0.06, 0.10, 0.20, 1); love.graphics.rectangle("fill", rx + 2, ry + 2, rw - 4, 86)
-      love.graphics.setColor(0.14, 0.48, 0.22, 1); love.graphics.rectangle("fill", rx + 2, ry + 88, rw - 4, 34)
-      love.graphics.setColor(0.18, 0.56, 0.26, 1); love.graphics.rectangle("fill", rx + 2, ry + 100, rw - 4, 10)
-      love.graphics.setColor(1, 1, 1, 0.65); love.graphics.rectangle("fill", rx + 2, ry + 88, rw - 4, 1)
-      -- Ground shadows under both players
-      love.graphics.setColor(0, 0, 0, 0.35)
-      love.graphics.ellipse("fill", rx + 54, ry + 111, 16, 5)
-      love.graphics.ellipse("fill", rx + 156, ry + 111, 16, 5)
-      -- Home & Away player badges
-      Pix.box(rx + 18, ry + 8, 72, 14, cA, { 0.04, 0.05, 0.09, 1 })
-      Pix.print("HOME  " .. a.short, rx + 18, ry + 12, 1, { 1, 1, 1, 1 }, "center", 72, true)
-      Pix.box(rx + 120, ry + 8, 72, 14, cB, { 0.04, 0.05, 0.09, 1 })
-      Pix.print("AWAY  " .. b.short, rx + 120, ry + 12, 1, { 1, 1, 1, 1 }, "center", 72, true)
-      -- Crisp 2x pixel player sprites facing each other (zero overlap!)
-      love.graphics.setColor(1, 1, 1, 1)
-      drawTeamSprite(a, rx + 54, ry + 110, 2, "right")
-      drawTeamSprite(b, rx + 156, ry + 110, 2, "left")
-      -- Clean stats footer inside right panel
-      love.graphics.setColor(0.05, 0.08, 0.14, 1); love.graphics.rectangle("fill", rx + 2, ry + 122, rw - 4, 40)
-      love.graphics.setColor(0.24, 0.36, 0.54, 1); love.graphics.line(rx + rw/2, ry + 126, rx + rw/2, ry + 158)
-      Pix.print(a.formation or "4-4-2", rx + 4, ry + 128, 1, { 1, 0.94, 0.30, 1 }, "center", 100, true)
-      Pix.print(tacA,                   rx + 4, ry + 142, 1, { 0.45, 0.90, 1, 1 }, "center", 100)
-      Pix.print(b.formation or "4-4-2", rx + 106, ry + 128, 1, { 1, 0.94, 0.30, 1 }, "center", 100, true)
-      Pix.print(tacB,                   rx + 106, ry + 142, 1, { 0.45, 0.90, 1, 1 }, "center", 100)
-
-      Pix.box(0, UH - 18, UW, 18, { 0.04, 0.07, 0.13, 1 }, nil)
-      Pix.print("ARROWS:NAV  L/R:EDIT  ENTER:OK  ESC:BACK", 0, UH - 12, 1, { 1, 0.92, 0.25, 1 }, "center", UW)
-    end)
+  elseif state == "squad" or state == "profile" then
+    drawUiCanvas(M.drawSquadScreens)
   elseif state == "kickoff" then
     drawUiCanvas(function()
-      local ttl = (kickoffStage == "opponent") and "SELECT OPPONENT" or "SELECT YOUR NATION"
-      local diffName = Match.DIFFICULTIES[Match.DIFF_KEYS[diffIdx]].name:upper()
-      local ruleLbl = Match.DRAW_RULES[Match.DRAW_RULE_KEYS[kickoffDrawIdx]].name
-      local halfLbl = (Match.HALF_OPTIONS[comp.kickoffHalfIdx] and Match.HALF_OPTIONS[comp.kickoffHalfIdx].lbl) or "2 MIN"
-      M.WorldUI.drawNationPicker(ttl, comp.contIdx, currentKickoffPool(), comp.nationSel,
-        "TAB:CONT  X:RANDOM  R:" .. ruleLbl .. "  H:" .. halfLbl .. "  D:" .. diffName .. "  ENTER:OK")
-      M.MenuUI.button("rand_kickoff", UW - 74, 4, 68, 15, "RANDOM", function() love.keypressed("x") end, { style = "accent" })
+      local pool = currentKickoffPool()
+      local opp = kickoffStage == "opponent"
+      local ready = M.TeamSel.canConfirm({ user = kickoffUser, opp = kickoffOpponent })
+      M.TeamSelectUI.draw({
+        eyebrow = "KICK-OFF  -  STEP 1 OF 4",
+        title = opp and "PICK THE OPPONENT" or "PICK YOUR TEAM",
+        list = pool, sel = comp.nationSel, tab = comp.contIdx, query = comp.query, searching = comp.searching,
+        userTeam = kickoffUser, oppTeam = kickoffOpponent, side = kickoffStage, canConfirm = ready and true or false,
+        primaryLabel = ready and ("CONFIRM " .. (kickoffUser.short or "") .. " v " .. (kickoffOpponent.short or "")) or "CONFIRM TEAMS",
+        onPick = function(i) comp.nationSel = i; M.pickKickoffTeam(pool[i]) end,
+        onSide = function(side) kickoffStage = side end,
+        onTab = function(i) comp.contIdx, comp.nationSel = i, 1 end,
+        onSearch = function() comp.searching = true; love.keyboard.setTextInput(true) end,
+        onSquad = function() love.keypressed("i") end,
+        onRandom = function() love.keypressed("x") end,
+        onConfirm = function() M.confirmKickoffTeams() end,
+        onBack = function() love.keypressed("escape") end,
+        onPage = function() love.keypressed("pagedown"); if comp.nationSel >= #pool then comp.nationSel = 1 end end,
+      })
     end)
   elseif state == "worldcup_setup" then
     drawUiCanvas(function()
@@ -2150,98 +1862,38 @@ function love.draw()
     end)
   elseif state == "worldcup" and comp.wc then
     drawUiCanvas(function() M.WorldUI.drawWorldCupHub(comp.wc, comp.wcTab, comp.wcGroupView) end)
-  elseif state == "select" then
-    -- Authentic 16-bit SELECT TEAM screen (dithered teal-blue + red 1P tag + yellow border!)
-    drawUiCanvas(function()
-      Pix.ditherBg(UW, UH)
-      local title = (state == "kickoff" and kickoffStage == "opponent") and "SELECT OPPONENT" or "SELECT TEAM"
-      Pix.arcadeTitle(title, 0, 14, 3, "center", UW)
-
-      local cw, ch, gapX, gapY = 82, 54, 16, 18
-      local gx0 = math.floor((UW - (4 * cw + 3 * gapX)) / 2)
-      local gy0 = 62
-      for i, t in ipairs(Teams) do
-        local colI, rowI = (i - 1) % 4, math.floor((i - 1) / 4)
-        local x, y = gx0 + colI * (cw + gapX), gy0 + rowI * (ch + gapY)
-        local active = (i == sel)
-        local c1, c2 = teamColor(t), Color.hex(t.home.jersey2)
-        -- Chunky club flag/banner card
-        Pix.box(x, y, cw, ch, { 0.07, 0.11, 0.18, 1 }, active and { 1, 0.94, 0.20, 1 } or { 0.04, 0.05, 0.09, 1 })
-        if active then
-          love.graphics.setColor(1, 0.94, 0.20, 1)
-          love.graphics.rectangle("line", x - 1.5, y - 1.5, cw + 3, ch + 3)
-          -- Iconic red 1P pixel tag sitting on top-left of selected club card!
-          Pix.box(x + 2, y - 14, 24, 13, { 0.86, 0.12, 0.18, 1 }, { 0.04, 0.05, 0.09, 1 })
-          Pix.print("1P", x + 2, y - 11, 1, { 1, 1, 1, 1 }, "center", 24, true)
-        end
-        -- Club color bands inside card
-        love.graphics.setColor(c1); love.graphics.rectangle("fill", x + 2, y + 2, cw - 4, 10)
-        love.graphics.setColor(c2); love.graphics.rectangle("fill", x + 2, y + 12, cw - 4, 4)
-        love.graphics.setColor(1, 1, 1, 1)
-        drawTeamSprite(t, x + math.floor(cw / 2), y + 46, 1.5, active and ((math.floor(tick*2) % 2 == 0) and "front" or "right") or "front")
-        Pix.print(t.short, x + 4, y + 3, 1, { 1, 1, 1, 1 }, "left", nil, true)
-      end
-
-      -- Selected club details bar at bottom
-      local st = Teams[sel]
-      local tacName = (Match.TACTICS[st.tactic] and Match.TACTICS[st.tactic].name or "Counter"):upper()
-      local diffName = Match.DIFFICULTIES[Match.DIFF_KEYS[diffIdx]].name:upper()
-      Pix.box(16, 190, UW - 32, 26, { 0.06, 0.10, 0.18, 1 }, { 0.20, 0.88, 0.96, 1 })
-      Pix.print(Pix.fit(st.name:upper(), 220, 1, 1), 24, 195, 1, { 1, 0.94, 0.25, 1 }, "left", nil, true)
-      Pix.print(tacName .. "  " .. (st.formation or "4-4-2"), 24, 206, 1, { 0.35, 0.90, 1, 1 })
-      Pix.print(("SPD:%d SHT:%d DEF:%d"):format(st.rating.spd, st.rating.sht, st.rating.def), UW - 160, 199, 1, { 1, 1, 1, 1 }, "right", 136, true)
-
-      Pix.box(0, UH - 18, UW, 18, { 0.04, 0.07, 0.13, 1 }, nil)
-      local ruleLbl = Match.DRAW_RULES[Match.DRAW_RULE_KEYS[kickoffDrawIdx]].name
-      local halfLbl = (Match.HALF_OPTIONS[comp.kickoffHalfIdx] and Match.HALF_OPTIONS[comp.kickoffHalfIdx].lbl) or "2 MIN"
-      local footer = (state == "kickoff" and kickoffStage == "opponent") and ("R:" .. ruleLbl .. "  H:" .. halfLbl .. "  D:" .. diffName .. "  ENTER:OK")
-        or ((state == "kickoff") and ("R:" .. ruleLbl .. "  H:" .. halfLbl .. "  D:" .. diffName .. "  ENTER:NEXT") or "ARROWS:PICK  R:RANDOM  D:LVL(" .. diffName .. ")  ENTER:OK")
-      Pix.print(Pix.fit(footer, UW - 8, 1, 1), 4, UH - 12, 1, { 1, 0.92, 0.25, 1 }, "center", UW - 8)
-      M.MenuUI.button("rand_sel", UW - 74, 4, 68, 15, "RANDOM", function() love.keypressed("x") end, { style = "accent" })
-    end)
-  elseif state == "worldcup_setup" then
-    local hasSave = M.WC.hasSave()
-    local rowH = hasSave and 22 or 24
-    local row = math.floor((uy - 46) / (rowH + 4)) + 1
-    local maxRow = hasSave and 6 or 5
-    if row >= 1 and row <= maxRow then
-      comp.wcSel = row
-      if row >= 5 then love.keypressed("return")
-      elseif ux > UW * 0.55 then love.keypressed("right")
-      else love.keypressed("left") end
-    elseif uy > UH - 20 then state = "title" end
-  elseif state == "worldcup" and comp.wc then
-    if uy >= 22 and uy <= 38 then
-      local n = (comp.wc.stage == "over") and 5 or 4
-      comp.wcTab = math.max(1, math.min(n, math.floor((ux - 8) / ((UW - 16) / n)) + 1))
-    elseif comp.wcTab == 1 and uy >= 40 and uy <= 58 then
-      if ux < UW / 2 then love.keypressed("left") else love.keypressed("right") end
-    else
-      love.keypressed("return")
-    end
-  elseif state == "tourney_setup" then
-    drawUiCanvas(function()
-      M.LeagueUI.drawTourneySetup(comp.tourneyCfg, comp.tourneySel, Bracket.hasSave(), Teams)
-      M.MenuUI.button("rand_tr", UW - 74, 4, 68, 15, "RANDOM", function() love.keypressed("x") end, { style = "accent" })
-    end)
   elseif state == "league_setup" then
     drawUiCanvas(function()
-      M.LeagueUI.drawLeagueSetup(comp.leagueCfg, comp.leagueSetupSel, M.League.hasSave(), Teams)
+      M.LeagueUI.drawLeagueSetup(comp.leagueCfg, comp.leagueSetupSel, M.League.hasSave())
       M.MenuUI.button("rand_lg", UW - 74, 4, 68, 15, "RANDOM", function() love.keypressed("x") end, { style = "accent" })
     end)
   elseif state == "league" and comp.league then
     drawUiCanvas(function() M.LeagueUI.drawLeagueHub(comp.league, comp.leagueTab, comp.leagueWeekView) end)
   elseif state == "envselect" then
     drawUiCanvas(function()
-      M.EnvUI.draw(comp.weatherIdx, comp.venueIdx, comp.stadiumIdx, comp.envSection, tick)
-      M.MenuUI.button("rand_env", UW - 74, 4, 68, 15, "RANDOM", function() love.keypressed("r") end, { style = "accent" })
+      local pe = comp.pendingEnv
+      local a, b
+      if pe then
+        a, b = pe.req.match.a or pe.req.match.home, pe.req.match.b or pe.req.match.away
+        if b == user then a, b = b, a end
+      end
+      local rows = envRows()
+      M.EnvUI.draw({
+        eyebrow = (pe and pe.req.kickoff) and "KICK-OFF  -  STEP 5 OF 5" or (pe and pe.req.wc and "WORLD CUP" or "WORLD LEAGUE"),
+        rows = rows, sel = math.min(comp.envSection, #rows),
+        stadiumId = M.Env.STADIUM_KEYS[comp.stadiumIdx], venueId = M.Env.VENUE_KEYS[comp.venueIdx],
+        weatherId = M.Env.WEATHER_KEYS[comp.weatherIdx], lightId = M.Env.LIGHTING_KEYS[comp.lightIdx],
+        a = a, b = b,
+        format = pe and M.matchFormat(pe.req.kickoff, pe.req.league, pe.req.wc),
+        onFocus = function(i) comp.envSection = i end,
+        onStep = function(i, dir) local r = envRows()[i]; if r then stepEnvRow(r.id, dir) end end,
+        onStart = function() love.keypressed("return") end,
+        onBack = function() love.keypressed("escape") end,
+        onRandom = function() love.keypressed("r") end,
+      })
     end)
   elseif state == "playstyle" then
     drawUiCanvas(function() M.LeagueUI.drawPlayStyle(comp.playStyleSel) end)
-  elseif state == "bracket" then
-    drawUiCanvas(drawBracketPix)
-  elseif state == "subs" then
-    drawUiCanvas(drawSubstitutionsPix)
   elseif state == "kickoff_result" then
     drawUiCanvas(function()
       Pix.ditherBg(UW, UH)
@@ -2262,43 +1914,23 @@ function love.draw()
     drawUiCanvas(function() Hud.drawMgmtPix(user, (prevState == "match") and match or nil) end)
   elseif state == "kitselect" then
     drawUiCanvas(function()
-      Pix.ditherBg(UW, UH)
-      Pix.arcadeTitle("HOME / AWAY KITS", 0, 8, 2, "center", UW)
       if not selectedKits or not kitContext then return end
-      local names = { "HOME  " .. kitContext.a.short .. "  OUTFIELD", "AWAY  " .. kitContext.b.short .. "  OUTFIELD",
-        "HOME  GOALKEEPER", "AWAY  GOALKEEPER" }
-      local kits = { selectedKits.home, selectedKits.away, selectedKits.gkHome, selectedKits.gkAway }
-      local values = { selectedKits.homeIndex == 1 and "HOME KIT" or "AWAY KIT",
-        selectedKits.awayIndex == 1 and "HOME KIT" or "AWAY KIT",
-        selectedKits.gkHome.label, selectedKits.gkAway.label }
-      for i = 1, 4 do
-        local y = 43 + (i - 1) * 34
-        local active = kitRow == i
-        Pix.box(12, y, 402, 31, active and { 0.12, 0.30, 0.48, 1 } or { 0.06, 0.09, 0.16, 0.96 },
-          active and { 1, 0.88, 0.24, 1 } or { 0.30, 0.48, 0.70, 1 })
-        Pix.print(names[i], 20, y + 5, 1, { 0.94, 0.96, 1, 1 }, "left", 190, true)
-        Pix.print(values[i], 210, y + 7, 1, { 1, 0.91, 0.30, 1 }, "right", 76, true)
-        drawKitPreview(kits[i], 318, y - 1)
-      end
-      Pix.print("REFEREE", 22, 188, 1, { 0.58, 0.90, 1, 1 }, "left", 100, true)
-      Pix.print(selectedKits.referee.label, 210, 188, 1, { 1, 0.91, 0.30, 1 }, "right", 76, true)
-      drawKitPreview(selectedKits.referee, 318, 181)
-      if kitMessage ~= "" then
-        Pix.print(kitMessage, 0, 207, 1, { 1, 0.45, 0.42, 1 }, "center", UW, true)
-      elseif selectedKits.adjusted then
-        Pix.print("AUTO-CHANGED TO AVOID A COLOUR CLASH", 0, 207, 1, { 0.42, 1, 0.62, 1 }, "center", UW, true)
-      else
-        Pix.print("KIT PAIRS CHECKED FOR SHIRT, SHORTS & SOCKS", 0, 207, 1, { 0.72, 0.84, 0.96, 1 }, "center", UW, true)
-      end
-      M.MenuUI.navBar("UP/DOWN: ROW  LEFT/RIGHT: CHANGE  ENTER: NEXT",
-        "< BACK", function() love.keypressed("escape") end,
-        "NEXT >", function() love.keypressed("return") end)
+      M.KitSelectUI.draw({
+        a = kitContext.a, b = kitContext.b, sel = selectedKits, row = kitRow,
+        conflicts = Kits.conflicts(selectedKits), actorFor = M.kitPreviewActor,
+        eyebrow = (kitContext.request and kitContext.request.wc and "WORLD CUP" or (kitContext.request and kitContext.request.league and "WORLD LEAGUE" or "KICK-OFF")) .. "  -  KITS",
+        onRow = function(r) kitRow = r end,
+        onChange = function(_, dir) changeKitChoice(dir) end,
+        onAuto = function() love.keypressed("a") end,
+        onConfirm = function() love.keypressed("return") end,
+        onBack = function() love.keypressed("escape") end,
+      })
     end)
   elseif state == "powerpicker" then
     drawUiCanvas(function()
       Pix.ditherBg(UW, UH)
-      Pix.arcadeTitle("CHOOSE YOUR POWER", 0, 16, 2, "center", UW)
-      Pix.print("SELECT ONE ABILITY  -  CONFIRM BEFORE KICK-OFF", 0, 43, 1, { 0.74, 0.84, 0.98, 1 }, "center", UW, true)
+      Pix.arcadeTitle("POWER-UPS UNLOCKED!", 0, 16, 2, "center", UW)
+      Pix.print(((comp.wc and comp.wc:userGoals() or 0) .. " WORLD CUP GOALS  -  PICK ONE  -  ONE USE PER MATCH"), 0, 43, 1, { 0.74, 0.84, 0.98, 1 }, "center", UW, true)
       for i, ability in ipairs(POWER_ABILITIES) do
         local x, y, w, h = 12 + (i - 1) * 136, 70, 126, 120
         local selected = i == powerPickIdx
@@ -2346,20 +1978,31 @@ function love.draw()
     local shakeY = math.cos(tick * 113) * shake * 0.72
     local zoom = (cam.zoom or 1) + (cam.impact or 0)
     love.graphics.translate(VW / 2, VH / 2)
+    if (cam.rot or 0) ~= 0 then love.graphics.rotate(cam.rot) end
     love.graphics.scale(zoom, zoom)
     love.graphics.translate(-VW / 2 - math.floor(cam.x) + shakeX, -VH / 2 - math.floor(cam.y) + shakeY)
     local rv = replay.active and replay:view(match) or nil
     Render.drawWorld(rv or match, actors, match.time, cam.x, cam.y, VW, VH)
+    if not rv then
+      Cine.drawPersistent(match, tick, love.timer.getDelta())
+      if powerCine then Cine.drawWorld(powerCine, match, tick) end
+    end
     love.graphics.pop()
+    local cineHold = powerCine and not powerCine.executed
     -- Draw crisp 16-bit pixel broadcast HUD, 15s intro show, replay overlay & full-time result!
     if not paused then
       if match.phase == "intro" then
         Hud.drawIntroPix(match, Stadium.themes[match.themeIndex].name, VW, VH, tick)
       else
-        Hud.drawBroadcastPix(match, VW, VH, replay, tick)
-        if match.freezeRemaining > 0 then
-          Pix.box(VW / 2 - 72, 34, 144, 16, { 0.08, 0.22, 0.32, 0.94 }, { 0.35, 0.85, 1, 1 })
-          Pix.print(("FROZEN %.1fs"):format(match.freezeRemaining), VW / 2 - 68, 39, 1, { 0.66, 0.94, 1, 1 }, "center", 136, true)
+        if not replay.active then Cine.drawPersistentScreen(match, VW, VH) end
+        if not cineHold and not moment then Hud.drawBroadcastPix(match, VW, VH, replay, tick) end
+        if moment and not replay.active then
+          Moments.drawScreen(moment, match, VW, VH)
+        end
+        if M.subNotice and not replay.active then Moments.drawNotice(M.subNotice, match, VW) end
+        if powerCine then
+          local fp = powerCine.p
+          Cine.drawScreen(powerCine, match, actors[fp.team] and actors[fp.team][fp.actorSlot or fp.slot], VW, VH)
         end
         if comp.managerMode and not matchResult then
           local mw = 148
@@ -2400,27 +2043,19 @@ function love.draw()
     if not comp.managerMode and not paused and not matchResult and not replay.active and match.phase ~= "intro" then Touch.draw(match) end
   elseif state == "training_menu" then
     drawUiCanvas(function()
-      local prog = M.Training.loadProgress()
-      M.TrainingUI.drawMenu(prog, UW, UH, M.MenuUI,
-        function() comp.startTraining("tutorial", M.Training.nextIncompleteIndex(prog)) end,
-        function() state = "training_lessons" end,
-        function() comp.startTraining("freeroam", 1) end,
+      M.TrainingUI.drawHub(M.Training.loadProgress(),
+        function(id) comp.trainSection = id; M.TrainingUI.sel = 1; state = "training_list" end,
         function() state = "title" end)
     end)
-  elseif state == "training_lessons" then
+  elseif state == "training_list" then
     drawUiCanvas(function()
-      local prog = M.Training.loadProgress()
-      M.TrainingUI.drawLessons(prog, UW, UH, M.MenuUI,
-        function(idx) comp.startTraining("tutorial", idx) end,
-        function() state = "training_menu" end)
-    end)
-  elseif state == "training_done" then
-    drawUiCanvas(function()
-      local prog = M.Training.loadProgress()
-      M.TrainingUI.drawDone(prog, UW, UH, M.MenuUI,
-        function() comp.startTraining("freeroam", 1) end,
-        function() state = "training_lessons" end,
-        function() state = "title" end)
+      M.TrainingUI.drawList(comp.trainSection, M.Training.loadProgress(), {
+        lesson = function(i) comp.startTraining("tutorial", i) end,
+        game = function(id) comp.startTraining("game", id) end,
+        drill = function(id, lv) comp.startTraining("drill", id, lv) end,
+        free = function(id) comp.startTraining("freeroam", id) end,
+        back = function() M.TrainingUI.sel = 1; state = "training_menu" end,
+      })
     end)
   elseif state == "training_play" and comp.training then
     local sess = comp.training
@@ -2431,9 +2066,7 @@ function love.draw()
     love.graphics.translate(-math.floor(cam.x), -math.floor(cam.y))
     Render.drawWorld(tm, actors, tm.time, cam.x, cam.y, VW, VH)
     love.graphics.pop()
-    M.TrainingUI.drawOverlay(sess, VW, VH, tick,
-      function() Touch.highlightBtn = nil; Touch.reset(); state = "training_menu" end,
-      function() Touch.highlightBtn = nil; Touch.reset(); state = "training_done" end)
+    M.TrainingUI.drawOverlay(sess, VW, VH, tick, comp.trainingCallbacks)
     love.graphics.setCanvas()
     love.graphics.clear(0.04, 0.07, 0.13)
     love.graphics.setColor(1, 1, 1, 1)
@@ -2445,13 +2078,6 @@ function love.draw()
       love.graphics.draw(canvas, ox, oy, 0, s, s)
     end
     Touch.draw(tm)
-  elseif state == "out" then
-    drawUiCanvas(function()
-      Pix.ditherBg(UW, UH)
-      Pix.arcadeTitle("ELIMINATED", 0, 74, 3, "center", UW, { 1, 0.52, 0.42, 1 }, { 0.85, 0.14, 0.18, 1 })
-      Pix.print("BETTER LUCK NEXT CUP", 0, 126, 1, { 0.92, 0.96, 1, 1 }, "center", UW, true)
-      M.MenuUI.navBar("PRESS ENTER FOR MENU", nil, nil, "CONTINUE >", function() love.keypressed("return") end)
-    end)
   elseif state == "champion" then
     drawUiCanvas(function()
       M.TrophyUI.draw({
@@ -2459,7 +2085,7 @@ function love.draw()
         title = comp.trophyTitle or "CHAMPIONS!",
         subtitle = comp.trophySub or "CHAMPIONSHIP WINNERS",
         style = comp.trophyStyle or "cup",
-      }, tick, UW, UH, drawTeamSprite, function()
+      }, tick, UW, UH, nil, function()
         M.MenuUI.navBar("PRESS ENTER TO CONTINUE", nil, nil, "CONTINUE >", function() love.keypressed("return") end)
       end)
     end)

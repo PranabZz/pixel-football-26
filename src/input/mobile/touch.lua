@@ -4,6 +4,7 @@
 -- with automatic Attack/Defense context switching & directional flick gestures (lob pass, lob shot, slide tackle).
 -- Auto-enabled on Android/iOS; toggleable on desktop with F11. Pure-Lua layout math (headless-testable).
 local Pix = require("src.ui.pixfont")
+local SI = require("src.input.skill_input")
 
 local Touch = {
   enabled = false,
@@ -17,44 +18,62 @@ local Touch = {
   activeLayout = {},
   gestureToast = nil, -- { label, col, t } brief contextual visual feedback for shoot gestures
   highlightBtn = nil, -- optional button id highlighted during Tutorial lessons!
-  -- Developer layout overrides (persisted separately in dev_touch_layout.lua; neutral by default!)
-  dev = {
-    stickScale = 1.0,
-    stickOffsetX = 0,
-    stickOffsetY = 0,
-    btnScale = 1.0,
-    btnSpacing = 1.0,
-    opacity = 1.0,
-    globalScale = 1.0,
-  },
+  -- Player touch settings (Touch Controls screen; persisted in touch_settings.lua; neutral by default)
+  dev = {},
 }
 
-local DEV_LAYOUT_FILE = "dev_touch_layout.lua"
+local SETTINGS_FILE, OLD_FILE = "touch_settings.lua", "dev_touch_layout.lua"
 local function clamp(v, a, b) return math.max(a, math.min(b, v)) end
 
+local DEFAULTS = {
+  stickScale = 1.0, stickOffsetX = 0, stickOffsetY = 0,
+  btnScale = 1.0, btnSpacing = 1.0, btnOffsetX = 0, btnOffsetY = 0,
+  opacity = 1.0, globalScale = 1.0,
+  deadZone = 0.14,    -- stick travel (0..1) ignored before the player moves
+  sensitivity = 1.0,  -- >1 reaches full speed with less thumb travel
+  vibrate = true,     -- short buzz on action-button press (phones only)
+}
+-- Layout presets: only size/spacing/position; feel settings (dead zone, sensitivity, vibrate) are kept.
+Touch.PRESETS = {
+  { name = "CLASSIC", v = { stickScale = 1.0, btnScale = 1.0, btnSpacing = 1.0, globalScale = 1.0 } },
+  { name = "COMPACT", v = { stickScale = 0.9, btnScale = 0.85, btnSpacing = 0.9, globalScale = 1.0 } },
+  { name = "LARGE",   v = { stickScale = 1.2, btnScale = 1.2, btnSpacing = 1.1, globalScale = 1.1 } },
+}
+
 function Touch.resetDevLayout()
-  Touch.dev = {
-    stickScale = 1.0, stickOffsetX = 0, stickOffsetY = 0,
-    btnScale = 1.0, btnSpacing = 1.0, opacity = 1.0, globalScale = 1.0,
-  }
+  Touch.dev = {}
+  for k, v in pairs(DEFAULTS) do Touch.dev[k] = v end
+end
+Touch.resetDevLayout()
+
+function Touch.applyPreset(i)
+  local p = Touch.PRESETS[i]
+  if not p then return end
+  for k, v in pairs(p.v) do Touch.dev[k] = v end
+  Touch.dev.stickOffsetX, Touch.dev.stickOffsetY, Touch.dev.btnOffsetX, Touch.dev.btnOffsetY = 0, 0, 0, 0
 end
 
 function Touch.saveDevLayout()
   if not (love and love.filesystem and love.filesystem.write) then return false end
-  local d = Touch.dev
-  local src = ("return { stickScale=%.3f, stickOffsetX=%.1f, stickOffsetY=%.1f, btnScale=%.3f, btnSpacing=%.3f, opacity=%.3f, globalScale=%.3f }\n")
-    :format(d.stickScale, d.stickOffsetX, d.stickOffsetY, d.btnScale, d.btnSpacing, d.opacity, d.globalScale)
-  return pcall(love.filesystem.write, DEV_LAYOUT_FILE, src)
+  local parts = {}
+  for k in pairs(DEFAULTS) do
+    local v = Touch.dev[k]
+    parts[#parts + 1] = ("%s=%s"):format(k, type(v) == "number" and ("%.3f"):format(v) or tostring(v))
+  end
+  table.sort(parts)
+  return pcall(love.filesystem.write, SETTINGS_FILE, "return { " .. table.concat(parts, ", ") .. " }\n")
 end
 
 function Touch.loadDevLayout()
-  if not (love and love.filesystem and love.filesystem.getInfo and love.filesystem.getInfo(DEV_LAYOUT_FILE)) then return false end
-  local ok, chunk = pcall(love.filesystem.load, DEV_LAYOUT_FILE)
+  if not (love and love.filesystem and love.filesystem.getInfo) then return false end
+  local file = love.filesystem.getInfo(SETTINGS_FILE) and SETTINGS_FILE or (love.filesystem.getInfo(OLD_FILE) and OLD_FILE)
+  if not file then return false end
+  local ok, chunk = pcall(love.filesystem.load, file)
   if ok and chunk then
-    local ok2, tbl = pcall(chunk)
+    local ok2, tbl = pcall(setfenv and setfenv(chunk, {}) or chunk)
     if ok2 and type(tbl) == "table" then
-      for k, v in pairs(Touch.dev) do
-        if type(tbl[k]) == "number" then Touch.dev[k] = tbl[k] end
+      for k, v in pairs(DEFAULTS) do
+        if type(tbl[k]) == type(v) then Touch.dev[k] = tbl[k] end
       end
       return true
     end
@@ -69,7 +88,10 @@ function Touch.init()
   Touch.loadDevLayout()
 end
 
+function Touch.now() return (love and love.timer and love.timer.getTime()) or os.clock() end
+
 function Touch.reset()
+  Touch.skillTap = false
   Touch.stick.id = nil
   Touch.stick.mx, Touch.stick.my = 0, 0
   Touch.held = {}
@@ -125,8 +147,8 @@ function Touch.layout(sw, sh, safe)
   -- Bottom-Left:        PASS / SWITCH
   -- Top-Left:           THROUGH / MATCH-UP
   -- Top-Right:          SHOOT / TACKLE
-  local rx = sx + ssw - pad - rBig - 2
-  local ry = sy + ssh - pad - rBig - 2
+  local rx = sx + ssw - pad - rBig - 2 + (d.btnOffsetX or 0)
+  local ry = sy + ssh - pad - rBig - 2 + (d.btnOffsetY or 0)
   local em = { 0.06, 0.46, 0.22 }
 
   local btns = {
@@ -154,12 +176,14 @@ function Touch.touchpressed(id, x, y, sw, sh, safe)
   local stickBase, btns = Touch.layout(sw, sh, safe)
   local hitBtn, bestD2 = nil, nil
   for _, b in ipairs(btns) do
+    if b.id == "ability" and Touch.hidePower then goto nextBtn end
     local dx, dy = x - b.x, y - b.y
     local d2 = dx * dx + dy * dy
     local lim = (b.r * 1.15) ^ 2
     if d2 <= lim and (not bestD2 or d2 < bestD2) then
       bestD2, hitBtn = d2, b
     end
+    ::nextBtn::
   end
   if hitBtn then
     if Touch.held[hitBtn.id] then return true end
@@ -168,6 +192,11 @@ function Touch.touchpressed(id, x, y, sw, sh, safe)
     Touch.flick[hitBtn.id] = nil
     Touch.activeLayout[id] = { stick = stickBase, buttons = btns }
     Touch.pressed[hitBtn.id] = true
+    -- Double-tap SPRINT = skill move (direction from the joystick); a single tap is still sprint
+    if hitBtn.id == "sprint" and SI.tap("touch", Touch.now()) then Touch.skillTap = true end
+    if Touch.dev.vibrate and hitBtn.id ~= "pause" and love and love.system and love.system.vibrate then
+      pcall(love.system.vibrate, 0.012)
+    end
     return true
   end
 
@@ -198,11 +227,11 @@ function Touch.touchmoved(id, x, y, sw, sh, safe)
     if d > maxR then dx, dy = dx / d * maxR, dy / d * maxR; d = maxR end
     Touch.stick.x, Touch.stick.y = Touch.stick.ox + dx, Touch.stick.oy + dy
     local mag = d / maxR
-    local dz = 0.14
+    local dz = clamp(Touch.dev.deadZone or 0.14, 0, 0.6)
     if mag <= dz then
       Touch.stick.mx, Touch.stick.my = 0, 0
     else
-      local adj = (mag - dz) / (1 - dz)
+      local adj = math.min(1, (mag - dz) / (1 - dz) * clamp(Touch.dev.sensitivity or 1, 0.5, 2))
       local ux, uy = dx / d, dy / d
       Touch.stick.mx, Touch.stick.my = ux * adj, uy * adj
     end
@@ -216,12 +245,14 @@ function Touch.touchmoved(id, x, y, sw, sh, safe)
       if orig then
         local fx, fy = x - orig.x, y - orig.y
         local fDist = math.sqrt(fx * fx + fy * fy)
+        -- Swipe = total travel from the press point. Diagonals (no axis 1.3x stronger) keep the last
+        -- clear direction; sliding back to the press point cancels it (= a tap).
+        local ax, ay = math.abs(fx), math.abs(fy)
         if fDist >= b.r * 0.45 then
-          if math.abs(fy) >= math.abs(fx) then
-            Touch.flick[b.id] = (fy < 0) and "up" or "down"
-          else
-            Touch.flick[b.id] = (fx < 0) and "left" or "right"
-          end
+          if ay >= ax * 1.3 then Touch.flick[b.id] = (fy < 0) and "up" or "down"
+          elseif ax >= ay * 1.3 then Touch.flick[b.id] = (fx < 0) and "left" or "right" end
+        elseif fDist < b.r * 0.25 then
+          Touch.flick[b.id] = nil
         end
       end
       -- Release cleanly if finger drifts very far away
@@ -322,6 +353,7 @@ function Touch.consumeInput(input, match)
       else
         input.shootMode = "normal"
         input.shootUp = true
+        Touch.gestureToast = { label = "SHOT", col = { 1, 1, 1 }, t = 0.45 }
       end
       Touch.flick.shoot, Touch.origin.shoot = nil, nil
     end
@@ -341,6 +373,13 @@ function Touch.consumeInput(input, match)
     local possession = (not needsPoss)
       or (match.ball.owner and match.ball.owner.team == 1 and match.ball.owner.role ~= "GK")
     input.ability = unlocked and possession
+  end
+
+  if Touch.skillTap then
+    Touch.skillTap = false
+    local dx, dy = SI.direction(Touch.stick.mx, Touch.stick.my)
+    input.skillDir, input.skillDevice = { dx, dy }, "touch"
+    Touch.gestureToast = { label = "SKILL MOVE", col = { 1, 0.85, 0.3 }, t = 0.5 }
   end
 
   local wantPause = Touch.pressed.pause or false
@@ -437,7 +476,9 @@ function Touch.draw(match)
 
   -- 2. eFootball-style circular pads: emerald-green on-ball (Attack) vs steel-blue off-ball (Defense)!
   local defCol = { 0.10, 0.30, 0.56 }
+  Touch.hidePower = match ~= nil and not match.selectedAbility -- powers: World Cup unlock only
   for _, b in ipairs(btns) do
+    if b.id == "ability" and Touch.hidePower then goto skipBtn end
     local down = (Touch.held[b.id] ~= nil)
     local c = (b.arrows and not onBall) and defCol or b.col
     local ab = match and match.selectedAbility
@@ -539,6 +580,7 @@ function Touch.draw(match)
       local lh = 7 * sc
       Pix.print(lbl, b.x - b.r, math.floor(b.y - lh / 2), sc, { 1, 1, 1, 0.96 * op }, "center", b.r * 2, true)
     end
+    ::skipBtn::
   end
   love.graphics.setColor(1, 1, 1, 1)
 end

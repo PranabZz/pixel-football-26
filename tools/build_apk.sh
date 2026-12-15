@@ -56,7 +56,7 @@ fi
 # 4. Bundle fresh pixelcup.love
 echo "==> Bundling pixelcup.love..."
 rm -f "$ROOT/pixelcup.love"
-zip -9 -r "$ROOT/pixelcup.love" conf.lua main.lua dev.lua engine game assets >/dev/null
+zip -9 -r "$ROOT/pixelcup.love" conf.lua main.lua engine src assets -x "*.DS_Store" >/dev/null
 
 # 5. Decode, embed game.love, set app label, rebuild, align, sign
 TMP="$(mktemp -d)"

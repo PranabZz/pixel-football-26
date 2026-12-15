@@ -127,6 +127,24 @@ end
 
 function WC:userTeam() return self.byId[self.userId] end
 
+-- Power-ups unlock once the user's nation has scored MORE than this many goals in this tournament.
+-- Counted from the saved fixtures (regular + extra time, never shoot-out kicks), so a result that is
+-- loaded or replayed twice can't count twice: recordMatch refuses an already-played fixture.
+WC.POWER_GOALS = 10
+function WC:userGoals()
+  local n, uid = 0, self.userId
+  local function add(f)
+    if f and f.played then
+      if f.homeId == uid then n = n + (f.hg or 0) elseif f.awayId == uid then n = n + (f.ag or 0) end
+    end
+  end
+  for _, g in ipairs(self.groups or {}) do for _, f in ipairs(g.matches or {}) do add(f) end end
+  for _, rd in ipairs(self.koRounds or {}) do for _, f in ipairs(rd.matches or {}) do add(f) end end
+  add(self.thirdPlace)
+  return n
+end
+function WC:powersUnlocked() return self:userGoals() > WC.POWER_GOALS end
+
 function WC:ensurePlayer(teamId, name)
   local key = tostring(teamId) .. ":" .. tostring(name)
   local rec = self.players[key]

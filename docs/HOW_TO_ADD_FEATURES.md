@@ -14,7 +14,6 @@ Follow these patterns to keep the codebase clean, modular, and testable.
 3. It will automatically appear as a button in **Section 1: Match Testing**.
 
 ## Adding a New Team or Nation
-- Club teams live in `src/data/teams.lua`.
 - National teams (64 countries) live in `src/data/nations.lua`.
 - Kit clash rules live in `src/data/kits.lua`.
 

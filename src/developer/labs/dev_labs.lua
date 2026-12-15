@@ -5,7 +5,7 @@
 local DevLabs = {}
 
 -- Stadium & Presentation Lab options
-DevLabs.STADIUMS = { "arena", "classic", "modern", "mountain", "basantapur", "backyard", "empty" }
+DevLabs.STADIUMS = { "arena", "classic", "modern", "mountain", "backyard", "empty" }
 DevLabs.WEATHERS = { "sunny", "rain", "snow", "overcast", "night_clear", "fog" }
 DevLabs.TIMES_OF_DAY = { "day", "sunset", "night" }
 

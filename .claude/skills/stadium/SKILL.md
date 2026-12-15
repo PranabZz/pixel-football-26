@@ -1,26 +1,34 @@
 ---
 name: stadium
-description: Improve the stadium look of PIXEL CUP 8 — grass, crowd, ad boards, goals, floodlights, new stadium themes. Use for any request about how the arena looks. Scope-locked to game/stadium.lua and game/render.lua.
+description: Improve the stadium look of PIXEL CUP 8 — layered stadium art, crowd, ad boards, video screens, lighting, weather, new stadiums. Use for any request about how the arena looks. Scope-locked to src/presentation/stadium/, render.lua, the art generator and assets/stadiums/.
 ---
 # Stadium skill  (MODE: stadium)
-**Allowed files:** `game/stadium.lua`, `game/render.lua`, `tests/`, `docs/`. Nothing else.
+**Allowed files:** `src/presentation/stadium/*`, `src/presentation/rendering/render.lua`, `tools/generate_stadium_art.py`,
+`assets/stadiums/**`, `assets/venues/*`, plus `tests/`, `docs/`. Nothing else.
 
-## How it works
-`Stadium.build(match, themeIndex)` paints ONE static canvas (world origin at OX,OY=150,150) once per match;
-`Render.drawWorld` just blits it, then draws players/ball on top. The home team (side 1) picks the theme via `Stadium.themeFor`.
-A theme is a table in `Stadium.themes`: bg, grassA/grassB, stripe width, line colour, crowd palette, boards palette, lights flag.
+## How it works (two paths)
+1. **Layered art (pro venues: packed/empty stadium + a stadium with `assets/stadiums/<id>/layout.lua`)**
+   - `tools/generate_stadium_art.py <id>` (Python 3 + Pillow, dev-time only) writes per stadium:
+     `north/south/west/east.png` (static stands, world coords offset by OX=OY=150), `north_glow.png` (emissive: lamps/windows),
+     `snow.png`, `preview_{day,evening,night}.png` (426x240 establishing view) and `layout.lua` (crowd rows + clear zones).
+     It also writes the shared `assets/stadiums/crowd_atlas.{png,lua}` (S/M/L fans x poses x 30 variants, body + white tint mask).
+   - `stadium_art.lua`: `bakeStatic` bakes layers into `match.static`; `build` turns seats into SpriteBatches
+     (side x ~128px section x mood set x frame); `drawBack` draws visible crowd sections + LED boards + video screens;
+     `drawFront` applies lighting (multiply) and floodlight glow (additive). Pure helpers (`seats`, `pose`, `setForMood`,
+     `allegiance`, `layout`, `applies`) are tested headless in `tests/stadium_art.lua`.
+2. **Procedural fallback** (`stadium.lua` + `stadium25d.lua`): every other venue/stadium. Keep it working.
 
-## Do
-- New stadium = append a theme table (+ optional new draw helpers like `floodlights()`).
-- Ideas that fit: roof shadow over stands, tunnel, dugouts, corner flags, banners/flags in crowd, rain/snow overlay (keep it a cheap static or tiny particle layer), pitch wear marks, team-coloured boards for the home club, different goal-net styles.
-- Everything static goes in `S.build`. Anything animated must be drawn in `Render.drawWorld` and be cheap (<200 draw calls).
-- Keep pixel rules: integer coordinates, no smoothing, `love.graphics.setLineStyle("rough")`, 1px lines.
-- Lines/goals must match physics: pitch is W=720 x H=420, goal mouth = ±44 around y=210, depth 20 (`Match.W/H/GOAL_HALF/GOAL_D`). Never change those numbers here — that is gameplay.
-- Crowd must use seeded randomness (already `math.randomseed(team ids)`) so a stadium looks the same every match.
+Lighting (day/evening/night) and crowd detail (auto/high/medium/low; low = simplified crowd) come from
+`src/data/environment.lua` and are presentation-only.
 
-## Don't
-Touch `match.lua`, `main.lua`, `engine/`, or teams. If a feature needs gameplay (e.g. bigger goals) stop and ask.
+## Rules
+- Camera reach: stands are only visible ~84px past the touchlines and ~96px past the goal lines; don't paint detail beyond.
+- Never move lines/goals: `Match.W/H/GOAL_HALF/GOAL_D` are gameplay. Stadium code reads `match`, writes only `match.static`/`match.stadiumArt`.
+- No text or logos baked into generated images (boards/screens text is drawn live with the pixel font, generic words only).
+- Original fictional stadiums only; no real venue likeness, no national/religious symbols in generic venues.
+- Crowd must stay deterministic (seeded hash) and batched; cull by camera.
 
 ## Verify
-`lua5.4 tests/run.lua`, `luac5.4 -p game/stadium.lua game/render.lua`, `tools/scope_check.sh stadium`.
-Human eyeball check: run the game, press F1 then F8 to cycle stadium themes live in a match.
+`luajit tests/run.lua`, `luajit -bl <file> >/dev/null`, `tools/scope_check.sh stadium`.
+Eyeball in game: both attacking directions, goal (crowd reaction + board "GOAL!"), replay, corner, free kick, goal kick,
+penalty; day/evening/night; sunny/rain/snow; desktop + mobile landscape; Settings > CROWD DETAIL = LOW.

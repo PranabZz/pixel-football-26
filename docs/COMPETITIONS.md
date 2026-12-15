@@ -15,7 +15,7 @@
   - **Manager Mode**: Both teams are AI-controlled; user watches live with `<< SLOW` / `FWD >>` speed controls (`1X` / `2X` / `4X`) or skips via the same simulation engine.
 
 ## 3. Kick-Off (`main.lua`)
-- Pick any national team (by continent or random) or club for Home and Away — **mirror matches** (same team vs same team) are supported with automatic Home/Away kit contrast.
+- Pick any national team (by continent or random) for Home and Away — **mirror matches** (same team vs same team) are supported with automatic Home/Away kit contrast.
 - Configurable half length (`2 / 4 / 6` real minutes), difficulty (`Easy / Normal / Pro / World Class`), and draw rule (`Draw Allowed`, `Extra Time + Penalties`, `Direct Penalties`).
 - Automatic randomized weather, venue, and stadium per match.
 

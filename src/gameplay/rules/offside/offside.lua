@@ -105,7 +105,7 @@ end
 --- @param ballX number Ball world x-coordinate at the instant of contact.
 --- @return table|nil Map of `{ [player] = true }` for offside teammates, or nil if all are onside.
 function Offside.snapshotPass(match, passer, ballX)
-  if match.phase ~= "play" then
+  if match.phase ~= "play" or match.offsideOff then   -- offsideOff: Training Ground drills only
     return nil
   end
 

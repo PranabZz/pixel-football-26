@@ -1,7 +1,6 @@
 -- game/nations.lua — Data-driven Global National Teams database (64 countries across all 6 continents).
 -- Pure Lua (zero required love.* calls in data generation; Nations.drawFlag is a lightweight LÖVE helper).
 -- Original fictional player identities & original kit designs (zero unlicensed trademarks or real likenesses).
-local Attr = require("src.gameplay.players.attributes.attributes")
 local Nations = {}
 
 Nations.CONTINENTS = { "Europe", "South America", "Asia", "Africa", "North America", "Oceania" }
@@ -10,7 +9,6 @@ local function kit(j, j2, sh, so, style)
   return { jersey = j, jersey2 = j2, shorts = sh, socks = so, jerseyStyle = style or "plain" }
 end
 
-local function clamp(v, a, b) return math.max(a, math.min(b, v)) end
 
 -- Regional fictional name pools (first & last names) for authentic cultural variety without real player likenesses
 local NAME_POOLS = {
@@ -43,37 +41,15 @@ local NAME_POOLS = {
 local NUMS = { 1, 2, 4, 5, 3, 6, 8, 7, 11, 9, 10, 13, 14, 15, 16, 19 }
 local ROLES = { "GK", "DEF", "DEF", "DEF", "DEF", "MID", "MID", "MID", "MID", "FWD", "FWD", "GK", "DEF", "DEF", "MID", "FWD" }
 
-local function buildSquad(seed, continent, r)
+-- Identity only; attributes are seeded into the player database from the nation's tier.
+local function buildIdentity(seed, continent)
   local pool = NAME_POOLS[continent] or NAME_POOLS.Europe
   local list = {}
-  local function jitter(i, off) return ((seed * 19 + i * 29 + off * 11) % 13) - 6 end
   for i = 1, 16 do
-    local role = ROLES[i]
     local fn = pool.first[((seed * 3 + i * 5) % #pool.first) + 1]
     local ln = pool.last[((seed * 7 + i * 11) % #pool.last) + 1]
-    local name = fn .. " " .. ln:sub(1, 1):upper() .. ln:sub(2)
     local pwr = (i == 7) and "tiki_taka" or ((i == 10) and "power_shot" or nil)
-    local p = { name = name, num = NUMS[i], role = role, powerup = pwr }
-    if role == "GK" then
-      p.div = clamp(64 + r.def * 5 + jitter(i, 1), 60, 96)
-      p.pas = clamp(60 + r.spd * 4 + jitter(i, 2), 58, 92)
-    elseif role == "DEF" then
-      p.def = clamp(66 + r.def * 5 + jitter(i, 1), 60, 96)
-      p.pas = clamp(62 + r.spd * 3 + jitter(i, 2), 58, 90)
-      p.sht = clamp(54 + r.sht * 3 + jitter(i, 3), 50, 82)
-    elseif role == "MID" then
-      p.pas = clamp(68 + r.spd * 4 + jitter(i, 1), 62, 96)
-      p.def = clamp(62 + r.def * 4 + jitter(i, 2), 58, 90)
-      p.sht = clamp(62 + r.sht * 4 + jitter(i, 3), 58, 92)
-    else
-      p.sht = clamp(68 + r.sht * 5 + jitter(i, 1), 62, 96)
-      p.pas = clamp(63 + r.spd * 3 + jitter(i, 2), 58, 90)
-      p.def = clamp(52 + r.def * 2 + jitter(i, 3), 48, 78)
-    end
-    p.attrs = Attr.generate(role, r, seed * 37 + i, i)
-    p.spd = (i <= 11) and (82 + 3.8 * r.spd) or clamp(80 + r.spd * 3 + jitter(i, 4), 76, 98)
-    p.ovr = math.floor(((p.spd or 80) + (p.pas or 65) + (p.def or 65) + (p.sht or 65) + (p.div or 65)) / 5)
-    list[i] = p
+    list[i] = { name = fn .. " " .. ln:sub(1, 1):upper() .. ln:sub(2), num = NUMS[i], role = ROLES[i], powerup = pwr }
   end
   return list
 end
@@ -182,13 +158,14 @@ for i, d in ipairs(RAW) do
     continent = d[3],
     tactic = d[4],
     formation = d[5],
-    rating = r,
+    tier = r,
+    rating = { spd = r.spd, sht = r.sht, def = r.def }, -- replaced by computed ratings on store attach
     home = d[9],
     away = d[10],
     gkHome = GK_PALETTES[homeGK],
     gkAway = GK_PALETTES[awayGK],
     flag = d[11],
-    squad = buildSquad(id, d[3], r),
+    identity = buildIdentity(id, d[3]),
     isNation = true,
   }
   Nations.list[i] = t
