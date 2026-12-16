@@ -40,6 +40,7 @@ function M:tackle(p, o)
     b.vx, b.vy = p.sdx * 130 + (rand() - 0.5) * 60, p.sdy * 130 + (rand() - 0.5) * 60
     p.noPickup = 0
     if self.stats[p.team] then self.stats[p.team].tackles = self.stats[p.team].tackles + 1 end
+    if self.powers then self:noteTackle(p) end
     self:queueAudio("tackle", 0.8, p)
 end
 

@@ -3,6 +3,8 @@
 -- Rules live in RULES below: { from-prefix, forbidden-prefix, why }.
 local A = {}
 
+A.BUILTIN = { enet = true, socket = true }   -- libraries LÖVE 11 ships; no install needed
+
 A.RULES = {
   { "src.physics",      "src.",                 "physics is pure maths: it may only import other src.physics modules" },
   { "src.utilities",    "src.",                 "utilities may only import src.physics / src.utilities" },
@@ -18,6 +20,11 @@ A.RULES = {
   { "src.data",         "src.ai",               "data never imports AI" },
   { "src.competitions", "src.ui",               "competition logic is headless" },
   { "src.competitions", "src.presentation",     "competition logic is headless" },
+  { "src.career",       "src.ui",               "career logic is headless" },
+  { "src.career",       "src.presentation",     "career logic is headless" },
+  { "src.career",       "src.input",            "career logic is headless" },
+  { "src.net",          "src.ui",               "networking never imports UI" },
+  { "src.net",          "src.presentation",     "networking never imports rendering" },
   { "src.input",        "src.gameplay",         "input produces commands; gameplay validates them" },
   { "src.input",        "src.ui",               "input reads devices; drawing the on-screen pad is UI (src/ui/hud)" },
   { "src.presentation", "src.ai",               "rendering never runs AI" },
@@ -52,7 +59,9 @@ function A.run()
     for line in src:gmatch("[^\n]*") do
       local code = line:gsub("%-%-.*$", "")
       for r in code:gmatch('require%s*%(?%s*["\']([%w_%.]+)["\']') do
-        if not mods[r] then
+        if A.BUILTIN[r] then
+          -- bundled with LÖVE 11 (not a project file)
+        elseif not mods[r] then
           errs[#errs + 1] = ("%s: require('%s') does not resolve to a file"):format(f, r)
         else
           -- load-time requires only (top-level, not inside a function) count for cycles

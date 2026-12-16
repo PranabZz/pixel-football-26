@@ -48,6 +48,10 @@ BC.THEMES = {
   },
 }
 
+-- Club Career: the league broadcast look with its own titles (backdrop + emblem stay the league's).
+BC.THEMES.career = setmetatable({ id = "career", title = "CLUB CAREER", shortTitle = "CLUB CAREER", bug = "CLUB TV",
+  replayTag = "REPLAY" }, { __index = BC.THEMES.league })
+
 function BC.getImage(compId, match)
   local key = Brand.backdropKeyFor(match, compId)
   return Brand.getBackdrop(key)
@@ -63,7 +67,7 @@ function BC.buildMeta(opts)
     compId = compId,
     theme = th,
     compName = opts.compName or th.title,
-    stage = opts.stage or (compId == "worldcup" and "GROUP STAGE" or (compId == "league" and "MATCHWEEK 01" or "INTERNATIONAL FRIENDLY")),
+    stage = opts.stage or (compId == "worldcup" and "GROUP STAGE" or ((compId == "league" or compId == "career") and "MATCHWEEK 01" or "INTERNATIONAL FRIENDLY")),
     matchNum = opts.matchNum or nil,
     homeRank = opts.homeRank or nil,
     homePts = opts.homePts or nil,
@@ -123,7 +127,7 @@ function BC.drawCompEmblem(compId, cx, cy, scale)
     love.graphics.rectangle("fill", cx - 5 * s, cy + 6 * s, 10 * s, 2 * s)
     love.graphics.setColor(0.86, 0.08, 0.24, 1)
     love.graphics.rectangle("fill", cx - 3 * s, cy - 4 * s, 6 * s, 2 * s)
-  elseif compId == "league" then
+  elseif compId == "league" or compId == "career" then
     -- Original shield & pitch emblem
     love.graphics.setColor(0.13, 0.83, 0.93, 1)
     love.graphics.rectangle("fill", cx - 5 * s, cy - 6 * s, 10 * s, 9 * s)

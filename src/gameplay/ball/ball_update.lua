@@ -139,6 +139,7 @@ function M:scored(team)
     end
     local lastT = self.ball.lastTouch
     local isOwnGoal = (lastT ~= nil and lastT.team ~= team)
+    if self.powers and not isOwnGoal then self:noteShotOnTarget(team) end
     local scorer = (not isOwnGoal and lastT and lastT.team == team) and lastT or self:get(team, 10)
     local assister = nil
     if not isOwnGoal and scorer and scorer.lastPasser and scorer.lastPasser ~= scorer
@@ -190,6 +191,25 @@ function M:scored(team)
     self.ball.owner, self.ball.powerShot = nil, false
 end
 
+-- What an AI player should do with a ball at head height: "ai" (header at goal), "clear", "pass" (+target),
+-- or nil = let it drop and control it.
+function M:aiHeaderChoice(p)
+    local b = self.ball
+    local gx = self:oppGoalX(p.team)
+    local shotRange = p.role ~= "DEF" and math.abs(gx - p.x) < 200 and math.abs(p.y - H / 2) < GOAL_HALF + 90
+    if shotRange then return "ai" end
+    if b.lastTouch and b.lastTouch.team == p.team then return nil end
+    if math.abs(self:ownGoalX(p.team) - p.x) < W / 2 then return "clear" end
+    local atk, best, bd = self:atkDir(p.team), nil, nil
+    for _, q in ipairs(self.players) do
+        if q.team == p.team and q ~= p and not q.dismissed and q.role ~= "GK" and (q.x - p.x) * atk > -20 then
+            local dq = dist(p, q)
+            if dq < 300 and (not bd or dq < bd) then best, bd = q, dq end
+        end
+    end
+    return "pass", best
+end
+
 function M:updateBall(dt)
     updateNets(self, dt)
     local b = self.ball
@@ -202,6 +222,7 @@ function M:updateBall(dt)
     end
     b.hitFrame = nil
     if o then
+        b.spinnerCurve = nil   -- a touched curve shot is over (catch, block, pickup)
         if b.passTarget and b.passTarget ~= o then b.passTarget, b.passTargetX, b.passTargetY = nil, nil, nil end
         local tx, ty = o.x + o.dirx * 8, o.y + o.diry * 6
         if o.role == "GK" and o.keeperHands then tx, ty = o.x + o.dirx * 7, o.y end
@@ -245,7 +266,9 @@ function M:updateBall(dt)
             b.x, b.y, b.z = nx, ny, nz
             b.rot = (b.rot or 0) + (sc.dir or 1) * 26 * sdt
             local goalX = self:oppGoalX(b.powerKickTeam or 1)
-            if u >= 1 or (goalX == W and b.x >= W) or (goalX == 0 and b.x <= 0) then
+            if sc.releaseU and u >= sc.releaseU then
+                b.spinnerCurve = nil   -- saveable curve (Phantom Curve): real physics, keeper and frame from here
+            elseif u >= 1 or (goalX == W and b.x >= W) or (goalX == 0 and b.x <= 0) then
                 b.spinnerCurve = nil
                 self:scored(b.powerKickTeam or 1)
                 break
@@ -404,6 +427,7 @@ function M:updateBall(dt)
                 if wasShot then
                     self.stats[g.team].saves = self.stats[g.team].saves + 1
                     self.stats[g.team].shotsOnTarget = self.stats[g.team].shotsOnTarget + 1
+                    if self.powers then self:noteShotOnTarget(b.lastTouch.team) end
                     self:recordEvent("save", g.name .. " save", g.team, g)
                     local ownGX = self:ownGoalX(g.team)
                     if speed > 265 and len(g.x - ownGX, g.y - H / 2) < 92 then
@@ -461,17 +485,18 @@ function M:updateBall(dt)
                             break
                         end
                     else
-                        if b.z >= 10 and b.z <= 26 and d < 15 and not (self.humans > 0 and p.team == 1 and p == self.ctrl) then
+                        if b.z >= 10 and b.z <= 26 and d < 15 and not self:isCtrl(p) then
                             local attacking = math.abs(self:oppGoalX(p.team) - p.x) < 230
                             if attacking and p.role == "FWD" and rand() < 0.65 then
                                 if self:performVolley(p, 0.58 + rand() * 0.28) then break end
                             end
                         end
                         -- AI Headers & Bicycle Kicks on reachable crosses/lobs (never snatching fast >305px/s shots!)
-                        if b.z >= 14 and b.z <= 40 and bSpd < 305 and d < 15 and not (self.humans > 0 and p.team == 1 and p == self.ctrl) then
-                            local attacking = math.abs(self:oppGoalX(p.team) - p.x) < 270
-                            local action = (attacking and (p.role == "FWD" or p.role == "MID")) and "ai" or "clear"
-                            if self:performHeader(p, action, nil, true) then break end
+                        -- A header must have a reason: shot in range, clearance in own half, or a header pass.
+                        -- A team-mate's lob outside shooting range is let down and controlled (no header).
+                        if b.z >= 14 and b.z <= 40 and bSpd < 305 and d < 15 and not self:isCtrl(p) then
+                            local action, target = self:aiHeaderChoice(p)
+                            if action and self:performHeader(p, action, target, true) then break end
                         end
                         local intended = p == target
                         if b.z < 16 and d < (intended and intendedTrap or trapR) and (not bd or d < bd - (intended and 0 or 5)) then

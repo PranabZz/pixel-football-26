@@ -156,7 +156,7 @@ function Brand.backdropKeyFor(match, compIdOverride)
       return "worldcup_final"
     end
     return "worldcup"
-  elseif cid == "league" then
+  elseif cid == "league" or cid == "career" then
     return "league"
   end
   return "friendly"
@@ -211,7 +211,9 @@ function Brand.drawCoverImage(img, x, y, w, h, opts)
     img:getWidth(), img:getHeight(), x, y, w, h, opts.alignX or 0.5, opts.alignY or 0.5
   )
   local prevScissor = { love.graphics.getScissor() }
-  love.graphics.setScissor(math.floor(x), math.floor(y), math.ceil(w), math.ceil(h))
+  local x1, y1 = love.graphics.transformPoint(x, y)        -- scissor is in target pixels
+  local x2, y2 = love.graphics.transformPoint(x + w, y + h)
+  love.graphics.setScissor(math.floor(x1), math.floor(y1), math.ceil(x2 - x1), math.ceil(y2 - y1))
   love.graphics.setColor(1, 1, 1, opts.alpha or 1)
   love.graphics.draw(img, dx, dy, 0, scale, scale)
   if opts.scrim then

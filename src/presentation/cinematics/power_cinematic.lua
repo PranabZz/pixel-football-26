@@ -91,7 +91,10 @@ function Cine.finished(c) return c == nil or c.done end
 function Cine.step(c, match, dt)
   if Cine.update(c, dt) == "execute" then
     match._pose = nil
-    if not match:activateAbility() then c.done = true end
+    -- specialist powers fire through the shared match:usePower path; legacy abilities through activateAbility
+    local ok
+    if c.specialist then ok = match:usePower(1, c.specialist) else ok = match:activateAbility() end
+    if not ok then c.done = true end
   end
   match._pose = (not c.done) and Cine.pose(c) or nil
   return Cine.simScale(c)

@@ -91,10 +91,10 @@ end
 --- @return number Launch angle in radians.
 function Shooting.calculateShotAngle(match, player, ctx, power, assist)
   local dx, dy = player.dirx, player.diry
-  local isHuman = (match.humans > 0 and player == match.ctrl)
+  local isHuman = match:isCtrl(player)
   local halfH = match.H * 0.5
 
-  if assist and (player.dirx * ctx.attackDir > 0.15 or match.humans == 0 or player ~= match.ctrl) then
+  if assist and (player.dirx * ctx.attackDir > 0.15 or not match:isCtrl(player)) then
     local keeper = match:get(3 - player.team, 1)
     local targetSide = (keeper.y > halfH) and -1 or 1
     if math.abs(keeper.y - halfH) < 6 then

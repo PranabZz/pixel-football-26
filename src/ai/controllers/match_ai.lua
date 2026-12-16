@@ -118,7 +118,7 @@ function M:aiKeeper(p, dt)
     p.hold = 0
 
     -- User-commanded GK rush out (holding X off-ball): sprint forward toward the ball to block!
-    if self.humans > 0 and p.team == 1 and self.gkRush then
+    if (p.team == 1 and self.gkRush) or (p.team == 2 and self.gkRush2) then
         local leftG = (self:atkDir(1) > 0)
         local tx = leftG and clamp(b.x, 14, PEN_W - 8) or clamp(b.x, W - PEN_W + 8, W - 14)
         local ty = clamp(b.y, H / 2 - PEN_HALF + 10, H / 2 + PEN_HALF - 10)
@@ -206,7 +206,7 @@ function M:passReceiver(team)
     local best, bd
     for slot = 2, TEAM_SIZE do
         local p = self:get(team, slot)
-        if p ~= b.lastTouch and p.state ~= "stun" and not (self.humans > 0 and team == 1 and p == self.ctrl) then
+        if p ~= b.lastTouch and p.state ~= "stun" and not self:isCtrl(p) then
             local d = len(p.x - px, p.y - py)
             if d < 220 and (not bd or d < bd) then best, bd = p, d end
         end
@@ -516,7 +516,10 @@ function M:aiPowers(dt)
                 local persona = self.powerPersona and self.powerPersona[team]
                 local id, dbg = AI.choosePower(self, team, self.difficulty, persona)
                 self.powerAiDebug[team] = { choice = id, candidates = dbg, minute = self:minute() }
-                if id then self:usePower(team, id) end
+                if id then
+                    self:specNote(team, "ai", "AI decides " .. id)
+                    self:usePower(team, id)
+                end
             end
         end
     end

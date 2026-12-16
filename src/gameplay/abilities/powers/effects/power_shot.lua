@@ -1,4 +1,4 @@
--- powers/effects/power_shot.lua — POWER SHOT: a real, saveable rising strike from the carrier.
+-- powers/effects/power_shot.lua — POWER SHOT: a real, saveable rising strike by the attack specialist.
 -- Uses the normal ball (same physics, goal frame, keeper and defender blocks); only launch speed, aim
 -- spread and height scale with level. Never forces a goal. Numbers live in catalog.lua.
 local C = require("src.gameplay.abilities.powers.catalog")
@@ -9,25 +9,21 @@ local clamp = require("src.physics.interpolation.interpolation").clamp
 local E = {}
 local GRAVITY = 560   -- launch maths only (the ball's own physics does the flight)
 
-local function carrier(match, team)
-  local p = match.ball.owner
-  if p and p.team == team and p.role ~= "GK" and not p.dismissed then return p end
+-- Only the attack specialist, and only while that specialist has the ball (no transfer to the carrier).
+local function shooter(match, team, p)
+  if p and match.ball.owner == p and p.team == team and p.role ~= "GK" and not p.dismissed then return p end
 end
+E.shooter = shooter
 
-function E.blocked(match, team, slot)
-  local p = carrier(match, team)
-  if not p then return "KEEP POSSESSION TO USE" end
-  local def = slot.def
-  if (match.powerBuild[team] or 0) < def.buildPasses then
-    return ("BUILD-UP %d/%d PASSES"):format(match.powerBuild[team] or 0, def.buildPasses)
-  end
+function E.blocked(match, team, slot, p)
+  if not shooter(match, team, p) then return "SPECIALIST NEEDS THE BALL" end
   local gx = match:oppGoalX(team)
-  if Vec.length(gx - p.x, Pitch.H / 2 - p.y) > def.range then return "TOO FAR FROM GOAL" end
+  if Vec.length(gx - p.x, Pitch.H / 2 - p.y) > slot.def.range then return "TOO FAR FROM GOAL" end
   return nil
 end
 
-function E.activate(match, team, slot)
-  local p = carrier(match, team)
+function E.activate(match, team, slot, p)
+  p = shooter(match, team, p)
   if not p then return nil end
   local def = slot.def
   local e = C.effectiveness(def, slot.level)

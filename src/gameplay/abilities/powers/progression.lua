@@ -2,11 +2,13 @@
 -- Works on a plain profile table (saved by src/data/power_profile.lua). Pure Lua, no love.*, no I/O.
 -- All numbers come from catalog.lua.
 local C = require("src.gameplay.abilities.powers.catalog")
+local Spec = require("src.gameplay.abilities.powers.specialists")
 
 local P = {}
 
 function P.newProfile()
-  local t = { version = 1, account = { level = 1, xp = 0 }, powers = {}, stats = {}, loadout = { "power_shot" }, counted = {} }
+  local t = { version = 1, account = { level = 1, xp = 0 }, powers = {}, stats = {}, loadout = { "power_shot" }, counted = {},
+    specialists = {}, lastTeam = nil }
   for _, def in ipairs(C.POWERS) do t.powers[def.id] = { level = 1, xp = 0, unlocked = def.unlock.kind == "starter" } end
   return t
 end
@@ -36,6 +38,22 @@ function P.normalize(t)
   for k, v in pairs(type(t.counted) == "table" and t.counted or {}) do
     if type(k) == "string" and v == true then n.counted[k] = true end
   end
+  -- specialists[teamKey][role] = { player = <stable player id>, power = <id> }; legality vs the squad is
+  -- checked when a match is built (Spec.resolve), so a squad change never wipes the other roles.
+  for key, roles in pairs(type(t.specialists) == "table" and t.specialists or {}) do
+    if type(key) == "string" and type(roles) == "table" then
+      local keep = {}
+      for _, spec in ipairs(C.SPECIALISTS) do
+        local r = roles[spec.role]
+        if type(r) == "table" and (type(r.player) == "number" or type(r.power) == "string") then
+          keep[spec.role] = { player = type(r.player) == "number" and math.floor(r.player) or nil,
+            power = type(r.power) == "string" and C.BY_ID[r.power] and r.power or nil }
+        end
+      end
+      if next(keep) then n.specialists[key] = keep end
+    end
+  end
+  if type(t.lastTeam) == "number" then n.lastTeam = math.floor(t.lastTeam) end
   if type(t.loadout) == "table" and P.validateLoadout(n, t.loadout) then
     n.loadout = {}
     for i, id in ipairs(t.loadout) do n.loadout[i] = id end
@@ -113,47 +131,89 @@ function P.validateLoadout(profile, ids)
   return true
 end
 
-function P.setLoadout(profile, ids)
-  local ok, why = P.validateLoadout(profile, ids)
-  if not ok then return false, why end
-  profile.loadout = {}
-  for i, id in ipairs(ids) do profile.loadout[i] = id end
+local function teamKey(team) return tostring(team and team.id or 0) end
+P.teamKey = teamKey
+
+local function unlockedFn(profile)
+  return function(id) return profile.powers[id] ~= nil and profile.powers[id].unlocked end
+end
+
+-- The human's valid specialists for `team` (saved choices kept when still legal).
+function P.specialists(profile, team)
+  return Spec.resolve(team and team.squad, profile.specialists[teamKey(team)], unlockedFn(profile))
+end
+
+-- Change one role's player or power for `team` (field = "player" | "power"). Validated; saved form is
+-- always a complete legal assignment so later screens agree with the match.
+function P.setSpecialist(profile, team, role, field, value)
+  local spec = C.SPECIALIST_BY_ROLE[role]
+  if not spec then return false, "UNKNOWN ROLE" end
+  local cur = P.specialists(profile, team)
+  if field == "player" then
+    local ok = false
+    for _, e in ipairs(Spec.candidates(team and team.squad, role)) do if e.id == value then ok = true end end
+    if not ok then return false, "NOT A " .. spec.pos .. " IN THIS SQUAD" end
+  elseif field == "power" then
+    local def = C.BY_ID[value]
+    if not (def and def.implemented and C.fits(def, role)) then return false, "NOT A " .. spec.label .. " POWER" end
+    if not profile.powers[value].unlocked then return false, def.name .. " IS LOCKED" end
+  else
+    return false, "UNKNOWN FIELD"
+  end
+  local saved = {}
+  for _, s in ipairs(C.SPECIALISTS) do saved[s.role] = { player = cur[s.role].player, power = cur[s.role].power } end
+  saved[role][field] = value
+  profile.specialists[teamKey(team)] = saved
   return true
 end
 
--- Match slots {id, level} for the human. normalised -> every power at C.NORMALISED_LEVEL (save untouched).
-function P.matchLoadout(profile, normalised)
-  local ids = P.validateLoadout(profile, profile.loadout) and profile.loadout or { "power_shot" }
+-- Match slots for the human: { {role, id, level, player} } (roles with no eligible player or power are left out).
+function P.specialistLoadout(profile, team, normalised)
+  local res = P.specialists(profile, team)
   local out = {}
-  for i, id in ipairs(ids) do out[i] = { id = id, level = normalised and C.NORMALISED_LEVEL or profile.powers[id].level } end
+  for _, s in ipairs(C.SPECIALISTS) do
+    local r = res[s.role]
+    if r.power then
+      out[#out + 1] = { role = s.role, id = r.power, player = r.player,
+        level = normalised and C.NORMALISED_LEVEL or profile.powers[r.power].level }
+    end
+  end
   return out
 end
 
--- AI loadout: personality from the nation's tactic, levels from difficulty, picks weighted by personality.
--- Deterministic per seed so the pre-match screen and the match agree.
-function P.aiLoadout(tactic, diffKey, seed, normalised)
-  local persona = C.TACTIC_PERSONALITY[tactic] or "champions"
+-- AI specialists: best eligible players, one compatible power per role weighted by personality (from the
+-- nation's tactic), levels from difficulty. Deterministic per seed so pre-match screens and the match agree.
+function P.aiLoadout(team, diffKey, seed, normalised)
+  local persona = C.TACTIC_PERSONALITY[team and team.tactic] or "champions"
   local w, range = C.PERSONALITIES[persona], C.AI_LEVELS[diffKey] or C.AI_LEVELS.normal
-  local pool = {}
-  for _, def in ipairs(C.POWERS) do
-    if def.implemented then pool[#pool + 1] = { def = def, w = w[def.category] or 1 } end
+  local saved = {}
+  for _, s in ipairs(C.SPECIALISTS) do
+    local top, bw = {}, nil
+    for _, def in ipairs(Spec.powersFor(s.role)) do
+      local v = w[def.category] or 1
+      if not bw or v > bw then top, bw = { def }, v elseif v == bw then top[#top + 1] = def end
+    end
+    local pick = top[((seed or 1) + #s.role) % math.max(1, #top) + 1]   -- ties: vary by nation, stay deterministic
+    saved[s.role] = { power = pick and pick.id }
   end
-  table.sort(pool, function(a, b) if a.w ~= b.w then return a.w > b.w end return a.def.index < b.def.index end)
+  local res = Spec.resolve(team and team.squad, saved)
   local r = (seed or 1) * 7919
   local out = {}
-  for i = 1, math.min(C.LOADOUT_SLOTS, #pool) do
+  for _, s in ipairs(C.SPECIALISTS) do
     r = (r * 1103515245 + 12345) % 2147483648
     local level = normalised and C.NORMALISED_LEVEL or (range[1] + r % (range[2] - range[1] + 1))
-    out[i] = { id = pool[i].def.id, level = level }
+    if res[s.role].power then
+      out[#out + 1] = { role = s.role, id = res[s.role].power, player = res[s.role].player, level = level }
+    end
   end
   return out, persona
 end
 
--- Fold one finished World Cup match into the profile. `summary`:
+-- Fold one finished World Cup or Club Career match into the profile (other modes never call this). `summary`:
 --   key (unique per fixture, so a match is never counted twice), goalsFor, goalsAgainst, trailed (bool),
 --   stats (the user team's match.stats), powerEvents (match.powerLog entries for team 1).
 -- Returns a report { counted, accountXp, accountLevels, powerXp = {id = xp}, powerLevels = {id = {levels}}, unlocked }.
-function P.recordWorldCupMatch(profile, summary)
+function P.recordMatch(profile, summary)
   local report = { counted = false, accountXp = 0, accountLevels = {}, powerXp = {}, powerLevels = {}, unlocked = {} }
   if not summary or type(summary.key) ~= "string" or profile.counted[summary.key] then return report end
   profile.counted[summary.key], report.counted = true, true

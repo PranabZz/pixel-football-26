@@ -3,6 +3,7 @@
 --   substitution (notice): a short OFF/ON strip at the top; play is NOT held and nobody walks.
 local Pix   = require("src.ui.pixfont")
 local Color = require("engine.color")
+local Icons = require("src.ui.icons")
 
 local Mo = {}
 Mo.NOTICE_DUR, Mo.RED_DUR = 2.8, 3.0
@@ -58,14 +59,15 @@ function Mo.drawScreen(s, match, VW, VH)
   local a = math.min(1, s.t / 0.3, (s.dur - s.t) / 0.3)
   if s.kind == "red" then
     local p, info = s.p, s.info
-    local w, h = 210, 54
-    local x, y = math.floor((VW - w) / 2), VH - h - 22
-    Pix.box(x, y, w, h, { 0.10, 0.02, 0.03, 0.94 * a }, { 0.95, 0.15, 0.18, a })
-    g.setColor(0.92, 0.10, 0.14, a); g.rectangle("fill", x + 10, y + 9, 22, 32)
-    g.setColor(1, 1, 1, 0.25 * a); g.rectangle("fill", x + 12, y + 11, 6, 28)
-    Pix.print("RED CARD", x + 42, y + 8, 2, { 1, 0.35, 0.35, a }, "left", w - 50, true)
-    Pix.print(Pix.fit((p.num and (p.num .. "  ") or "") .. (p.name or ""):upper(), w - 50, 1, 1), x + 42, y + 26, 1, { 1, 1, 1, a }, "left", w - 50, true)
-    Pix.print(info.reason or "", x + 42, y + 38, 1, { 1, 0.75, 0.6, a })
+    local slide = (1 - ease(math.min(1, s.t / 0.25))) * 18
+    local w, h = 224, 54
+    local x, y = math.floor((VW - w) / 2), math.floor(VH - h - 22 + slide)
+    Pix.box(x, y, w, h, { 0.10, 0.02, 0.04, 0.94 * a }, { 0.95, 0.20, 0.24, a })
+    g.setColor(0.95, 0.18, 0.22, a); g.rectangle("fill", x, y, 4, h)
+    Icons.draw("redcard", x + 10, y + 11, 32, { alpha = a })
+    Pix.print("RED CARD", x + 48, y + 8, 2, { 1, 0.38, 0.38, a }, "left", w - 56, true)
+    Pix.print(Pix.fit((p.num and (p.num .. "  ") or "") .. (p.name or ""):upper(), w - 56, 1, 1), x + 48, y + 26, 1, { 1, 1, 1, a }, "left", w - 56, true)
+    Pix.print(info.reason or "", x + 48, y + 38, 1, { 1, 0.78, 0.62, a })
   end
 end
 

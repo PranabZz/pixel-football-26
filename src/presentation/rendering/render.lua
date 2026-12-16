@@ -668,6 +668,16 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
     love.graphics.rectangle("fill", tx + 18, -18, 2, 18)
   end
   Stadium.drawGoalsBack(match.net)
+  -- Freeze Field pulse: an expanding ice ring on the turf around the defence specialist
+  local ff = match.freezeFieldFx
+  if ff then
+    local u = math.min(1, ff.t / 0.45)
+    local fade = 1 - math.max(0, (ff.t - ff.dur + 0.6) / 0.6)
+    love.graphics.setColor(0.55, 0.88, 1.0, 0.16 * fade)
+    love.graphics.ellipse("fill", math.floor(ff.x), math.floor(ff.y), math.floor(ff.r * u), math.floor(ff.r * u * 0.42))
+    love.graphics.setColor(0.86, 0.97, 1.0, 0.75 * fade)
+    love.graphics.ellipse("line", math.floor(ff.x), math.floor(ff.y), math.floor(ff.r * u), math.floor(ff.r * u * 0.42))
+  end
 
   -- Training Ground: practice cones & interactive tutorial target zone
   if match.trainingCones then
@@ -720,6 +730,14 @@ function R.drawWorld(match, actors, time, camX, camY, vw, vh)
       end
     end
     -- (frozen players: ice shells are drawn by the power-up cinematic module, Cine.drawPersistent)
+    -- Freeze Field: slowed players get a frosty ground ring that shrinks as the slow wears off
+    if p.slowT and p.slowT > 0 then
+      local k = math.min(1, p.slowT / 2)
+      love.graphics.setColor(0.62, 0.92, 1.0, 0.35 + 0.45 * k)
+      love.graphics.ellipse("line", math.floor(p.x), math.floor(p.y), math.floor(8 + 6 * k), math.floor(3 + 2 * k))
+      love.graphics.setColor(0.90, 0.98, 1.0, 0.8 * k)
+      love.graphics.rectangle("fill", math.floor(p.x) - 1, math.floor(p.y) - 1, 2, 2)
+    end
     -- Celebration ground FX: knee slide turf streaks & SIUUU landing shockwave!
     if p.state == "cele" and p.celeAnim == "celebrate_slide" then
       local sx = (p.dirx or 1) >= 0 and -1 or 1

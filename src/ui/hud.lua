@@ -24,6 +24,8 @@ local FORM_POS = {
 }
 
 local function col(hex) return Color.hex(hex) end
+local C_SPEC_KEY = {}
+for _, sp in ipairs(require("src.gameplay.abilities.powers.catalog").SPECIALISTS) do C_SPEC_KEY[sp.role] = sp.input end
 
 -- Slanted/angled broadcast polygon helper
 local function slantRect(x, y, w, h, slant)
@@ -456,9 +458,12 @@ function Hud.drawBroadcastPix(match, vw, vh, replay, tick)
   local by = math.floor(my + 3 + math.max(0, math.min(1, mb.y / Match.H)) * (mh - 6))
   love.graphics.setColor(1, 1, 1, 1); love.graphics.rectangle("fill", bx, by, 2, 2)
 
-  -- 4. BOTTOM-LEFT: Active User Player Pixel Card
+  -- 4. BOTTOM-LEFT: Active User Player Pixel Card (desktop only: on phones the joystick and buttons live
+  -- in both bottom corners, so the cards and the specialist strip would sit under the thumbs)
   local p1 = match.ctrl or match:get(1, 10)
-  if p1 then
+  local touchUI = Hud.touchUI()
+  if touchUI then Hud.drawSpecCallout(match, math.floor(W / 2), 44, true) end
+  if p1 and not touchUI then
     local cw, ch = 148, 24
     local cx, cy = 10, H - ch - 8
     Pix.box(cx, cy, cw, ch, { 0.06, 0.09, 0.16, 0.92 }, { 0.32, 0.48, 0.70, 1 })
@@ -496,6 +501,8 @@ function Hud.drawBroadcastPix(match, vw, vh, replay, tick)
         love.graphics.rectangle("fill", cx + 28, cy + 19, math.floor((cw - 34) * prog), 3)
       end
     end
+
+    Hud.drawSpecialists(match, cx, cy - 72, cw, tick)
 
     -- Dedicated PASS / SHOT Power Gauge right above the player card (hidden when not charging!)
     local shotP = p1.charge or 0
@@ -543,7 +550,7 @@ function Hud.drawBroadcastPix(match, vw, vh, replay, tick)
 
   -- 5. BOTTOM-RIGHT: Opponent Active Player Pixel Card
   local p2 = match:opponentActive()
-  if p2 then
+  if p2 and not touchUI then
     local cw, ch = 148, 24
     local cx, cy = W - cw - 10, H - ch - 8
     Pix.box(cx, cy, cw, ch, { 0.06, 0.09, 0.16, 0.92 }, { 0.32, 0.48, 0.70, 1 })
@@ -606,6 +613,80 @@ function Hud.drawBroadcastPix(match, vw, vh, replay, tick)
   end
 
   love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Specialist powers strip (user team): one row per role — role tag, player, progress pips / READY /
+-- cooldown / unavailable. A role that just became READY flashes; an activation shows who used what.
+local SPEC_COL = { attack = { 0.96, 0.46, 0.18, 1 }, midfield = { 0.28, 0.72, 0.98, 1 }, defence = { 0.30, 0.86, 0.48, 1 } }
+local SPEC_TAG = { attack = "ATK", midfield = "MID", defence = "DEF" }
+Hud.SPEC_COL = SPEC_COL
+function Hud.drawSpecialists(match, x, y, w, tick)
+  local slots = match.powers and match.humans > 0 and match.powers[1]
+  if not slots or #slots == 0 then return end
+  local lg, t = love.graphics, tick or 0
+  local rowH = 12
+  Pix.box(x, y, w, #slots * rowH + 4, { 0.05, 0.08, 0.14, 0.86 }, { 0.26, 0.38, 0.56, 1 })
+  for i, s in ipairs(slots) do
+    local ry = y + 2 + (i - 1) * rowH
+    local c = SPEC_COL[s.role] or { 1, 1, 1, 1 }
+    local p, why = match:specialistPlayer(1, s)
+    local flash = match.specReady and match.specReady.team == 1 and match.specReady.role == s.role
+    if s.ready and p then
+      local k = 0.55 + 0.45 * math.sin(t * 7)
+      lg.setColor(c[1], c[2], c[3], (flash and 0.55 or 0.22) * k)
+      lg.rectangle("fill", x + 2, ry, w - 4, rowH - 1)
+    end
+    lg.setColor(c); lg.rectangle("fill", x + 2, ry, 3, rowH - 1)
+    Pix.print(SPEC_TAG[s.role] or "?", x + 7, ry + 3, 1, c, "left", nil, true)
+    local nm = p and ((p.name or ""):upper():match("(%S+)$") or "") or "-"
+    Pix.print(nm:sub(1, 9), x + 28, ry + 3, 1, p and { 1, 1, 1, 1 } or { 0.5, 0.55, 0.62, 1 }, "left", nil, true)
+    local rx, rw = x + w - 56, 52
+    if not p then
+      Pix.print(why == "SPECIALIST SENT OFF" and "SENT OFF" or "OFF PITCH", rx, ry + 3, 1, { 0.95, 0.36, 0.30, 1 }, "right", rw, true)
+    elseif s.def.maxUses and s.uses >= s.def.maxUses then
+      Pix.print("USED", rx, ry + 3, 1, { 0.5, 0.55, 0.62, 1 }, "right", rw, true)
+    elseif s.ready and s.cooldown > 0 then
+      Pix.print(("CD %d"):format(math.ceil(s.cooldown)), rx, ry + 3, 1, { 0.70, 0.76, 0.86, 1 }, "right", rw, true)
+    elseif s.ready then
+      Pix.print("READY " .. s.spec.input:upper(), rx, ry + 3, 1, { 1, 0.86, 0.22, 1 }, "right", rw, true)
+    else
+      local n = s.spec.need
+      local pw = math.min(8, math.floor((rw - 2) / n) - 2)
+      for k = 1, n do
+        local px = rx + rw - (n - k + 1) * (pw + 2)
+        lg.setColor(k <= s.progress and c or { 0.18, 0.24, 0.34, 1 })
+        lg.rectangle("fill", px, ry + 3, pw, 5)
+      end
+    end
+  end
+  Hud.drawSpecCallout(match, x, y - 16)
+end
+
+-- True while the on-screen touch controls are active (read lazily: the HUD never needs the input module).
+function Hud.touchUI()
+  local T = package.loaded["src.input.mobile.touch"]
+  return T ~= nil and T.enabled == true
+end
+
+-- One-line callout: who used which power (both teams), or "<POWER> READY" for the user. centred = phone layout.
+function Hud.drawSpecCallout(match, x, y, centred)
+  local n = match.powerNotice
+  local txt, c, ink
+  if n then
+    c = n.team == 1 and (SPEC_COL[n.role] or { 1, 1, 1, 1 }) or { 0.95, 0.36, 0.30, 1 }
+    txt = ("%s%s  %s LV%d"):format(n.team == 1 and "" or "OPP ", ((n.player or ""):upper():match("(%S+)$") or ""), n.name, n.level)
+    ink = c
+  elseif match.specReady and match.specReady.team == 1 and match.humans > 0 then
+    local r = match.specReady
+    c = SPEC_COL[r.role] or { 1, 1, 1, 1 }
+    txt = centred and (r.name .. " READY") or ("%s READY  [%s]"):format(r.name, (C_SPEC_KEY[r.role] or ""):upper())
+    ink = { 1, 0.86, 0.22, 1 }
+  end
+  if not txt then return end
+  local tw = Pix.width(txt, 1) + 14
+  local bx = centred and math.floor(x - tw / 2) or x
+  Pix.box(bx, y, tw, 13, { 0.05, 0.08, 0.14, 0.92 }, c)
+  Pix.print(txt, bx + 7, y + 3, 1, ink, "left", nil, true)
 end
 
 -- Low-res 16-bit Full-Time Match Result Panel (drawn on 640x360 pixel canvas)
@@ -789,7 +870,7 @@ function Hud.drawIntroPix(match, stadiumName, vw, vh, tick)
 
   -- Bottom letterbox bar: kick-off countdown + skip prompt
   Pix.print(("KICK-OFF IN %02ds"):format(rem), 12, H - 15, 1, { 1, 0.94, 0.30, 1 }, "left", nil, true)
-  Pix.print("ENTER / SPACE: SKIP INTRO", W - 180, H - 15, 1, { 0.92, 0.96, 1, 1 }, "right", 168)
+  Pix.print(Hud.touchUI() and "TAP TO SKIP INTRO" or "ENTER / SPACE: SKIP INTRO", W - 180, H - 15, 1, { 0.92, 0.96, 1, 1 }, "right", 168)
   love.graphics.setColor(1, 1, 1, 1)
 end
 

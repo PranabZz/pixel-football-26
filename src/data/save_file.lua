@@ -11,6 +11,7 @@ function S.loveFs()
   return {
     read = function(name) if lf.getInfo(name) then return lf.read(name) end end,
     write = function(name, text) return lf.write(name, text) end,
+    exists = function(name) return lf.getInfo(name) ~= nil end,
   }
 end
 
@@ -38,6 +39,15 @@ function S.read(name, fs)
   if t then return t end
   ok, text = pcall(fs.read, name .. ".bak")
   return ok and S.decode(text, name) or nil
+end
+
+-- Cheap existence check (no decode): for menus that ask every frame.
+function S.exists(name, fs)
+  fs = fs or S.loveFs()
+  if not fs then return false end
+  if fs.exists then return fs.exists(name) end
+  local ok, text = pcall(fs.read, name)
+  return ok and text ~= nil
 end
 
 function S.write(name, text, fs)

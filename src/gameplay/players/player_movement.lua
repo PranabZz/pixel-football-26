@@ -52,6 +52,7 @@ function M:updatePlayer(p, dt, input)
         return
     end
     p.slideCool = p.slideCool - dt
+    if p.slowT then p.slowT = p.slowT - dt; if p.slowT <= 0 then p.slowT, p.slowMul = nil, nil end end
     if b.owner == p then p.gain = p.gain + dt else p.gain = 0 end
 
     if p.state == "frozen" then
@@ -116,6 +117,7 @@ function M:updatePlayer(p, dt, input)
                 b.releaseBy, b.releaseAge = nil, nil
                 if b.handForbiddenTeam and p.team ~= b.handForbiddenTeam then b.handForbiddenTeam = nil end
                 if self.stats[p.team] then self.stats[p.team].tackles = self.stats[p.team].tackles + 1 end
+                if self.powers then self:noteTackle(p) end
             elseif not o and dist(p, b) < 16 * reachMul and b.z < 12 and p.noPickup <= 0 then
                 p.struck = true
                 b.owner, b.lastTouch, b.passFrom, p.gain = p, p, nil, 0
@@ -166,8 +168,8 @@ function M:updatePlayer(p, dt, input)
     end
 
     local mx, my, sprint = 0, 0, false
-    local gkHoldingHuman = (self.humans > 0 and p.team == 1 and p.role == "GK" and b.owner == p and p.keeperHands)
-    local human = (self.humans > 0 and p == self.ctrl and (p.role ~= "GK" or gkHoldingHuman))
+    local gkHoldingHuman = (self:isHumanTeam(p.team) and p.role == "GK" and b.owner == p and p.keeperHands)
+    local human = (self:isCtrl(p) and (p.role ~= "GK" or gkHoldingHuman))
     if human and gkHoldingHuman then
         -- USER-CONTROLLED GOALKEEPER DISTRIBUTION (360-degree aim, short pass / throw / targeted / punt, 6s rule!)
         mx, my = input.mx or 0, input.my or 0
@@ -444,7 +446,7 @@ function M:updatePlayer(p, dt, input)
     local fatigue = 0.80 + 0.20 * st
     local diffSpd = (not human) and (self:diffFor(p.team).spd * M.BALANCE.aiSpeed) or 1
     local aiPace, acceleration, turnRate = self:movementTuning(p, human)
-    local sp = p.spd * diffSpd * aiPace * sprintBoost * fatigue * ((b.owner == p) and 0.96 or 1)
+    local sp = p.spd * diffSpd * aiPace * sprintBoost * fatigue * ((b.owner == p) and 0.96 or 1) * (p.slowMul or 1)
     local k = math.min(1, dt * acceleration * accelMul)
     p.vx, p.vy = p.vx + (mx * sp - p.vx) * k, p.vy + (my * sp - p.vy) * k
     if ml > 0.15 and not human then

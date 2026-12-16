@@ -145,6 +145,22 @@ function WC:userGoals()
 end
 function WC:powersUnlocked() return self:userGoals() > WC.POWER_GOALS end
 
+-- User's played record this cup (groups + knockouts): { p, w, d, l, gf, ga }. Penalty shoot-outs count as draws.
+function WC:userRecord()
+  local r, uid = { p = 0, w = 0, d = 0, l = 0, gf = 0, ga = 0 }, self.userId
+  local function add(f)
+    if not f or not f.played or (f.homeId ~= uid and f.awayId ~= uid) then return end
+    local gf, ga = f.hg or 0, f.ag or 0
+    if f.awayId == uid then gf, ga = ga, gf end
+    r.p, r.gf, r.ga = r.p + 1, r.gf + gf, r.ga + ga
+    if gf > ga then r.w = r.w + 1 elseif gf < ga then r.l = r.l + 1 else r.d = r.d + 1 end
+  end
+  for _, g in ipairs(self.groups or {}) do for _, f in ipairs(g.matches or {}) do add(f) end end
+  for _, rd in ipairs(self.koRounds or {}) do for _, f in ipairs(rd.matches or {}) do add(f) end end
+  add(self.thirdPlace)
+  return r
+end
+
 function WC:ensurePlayer(teamId, name)
   local key = tostring(teamId) .. ":" .. tostring(name)
   local rec = self.players[key]

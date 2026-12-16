@@ -56,10 +56,6 @@ end
 function M:abilityBlocked()
     if not self:canUseAbility() then return "ABILITY UNAVAILABLE" end
     local ab, p = self.selectedAbility, self.ball.owner
-    if (ab == "power_kick" or ab == "power_shot") and self:powerSlot(1, "power_shot") then
-        local why = self:powerBlocked(1, "power_shot")   -- loadout power: levels, cooldown, uses
-        return why, why, 1.6
-    end
     if ab == "power_kick" or ab == "power_shot" or ab == "spinner_shot" then
         if not p or p.team ~= 1 or p.role == "GK" or p.dismissed then
             return "KEEP POSSESSION TO USE", "KEEP POSSESSION TO USE", 1.5
@@ -80,12 +76,7 @@ function M:activateAbility()
         return false, why
     end
     local p = self.ball.owner
-    local slot = self:powerSlot(1, "power_shot")
-    if slot and (self.selectedAbility == "power_kick" or self.selectedAbility == "power_shot") then
-        local ok, why = self:usePower(1, "power_shot")
-        if ok and slot.def.maxUses and slot.uses >= slot.def.maxUses then self.abilityUsed = true end
-        return ok, why
-    elseif self.selectedAbility == "power_kick" or self.selectedAbility == "power_shot" then
+    if self.selectedAbility == "power_kick" or self.selectedAbility == "power_shot" then
         self.abilityUsed, p.state, p.t, p.struck = true, "kick", 0, true
         p.kickAnim, self.powerKickCinematic, self.powerKicker = "kick", 0.85, p
         self.specialShotKind = "power"
@@ -242,7 +233,7 @@ function M:updateTikiTaka(dt)
         b.owner, b.lastTouch, b.x, b.y, b.z, b.vx, b.vy, b.vz = st, st, st.x + st.dirx * 8, st.y, 0, 0, 0, 0
         st.gain, st.state = 0.3, "idle"
         self.phase, self.tiki = "play", nil
-        if self.humans > 0 and team == 1 then self.ctrl = st end
+        if self:isHumanTeam(team) then self:setCtrl(team, st) end
         self:say("FINISH IT!", 1.1)
         return
     end

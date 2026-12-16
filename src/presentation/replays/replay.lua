@@ -1,6 +1,7 @@
 -- Pure-Lua instant Goal & Foul replay ring buffer (zero love.* calls, headless-testable).
 -- Records real gameplay snapshots at 30fps and plays back goals or confirmed fouls in slow-motion
 -- without advancing the match clock or re-simulating physics.
+local Pacing = require("src.gameplay.match.pacing")
 local Replay = {}
 Replay.__index = Replay
 
@@ -74,6 +75,7 @@ function Replay:reset()
   self.closePendingT = 0
   self.closeSavedClip = nil
   self.closeCooldown = 0
+  self.foulPending, self.foulSavedClip, self.slowFrom = nil, nil, nil
 end
 
 local function captureFrame(match)
@@ -100,11 +102,12 @@ local function captureFrame(match)
   }
 end
 
+-- Plays the foul clip: real speed up to ~0.45 s before contact, then slow motion through it.
 function Replay:triggerFoulReplay(foul)
   if #self.buf < 8 then return false end
   local serious = (foul.isPenalty or (foul.severity or 1) >= 2)
-  -- Normal foul: ~45 frames at 0.58x = ~2.6s | Serious/card/penalty: ~62 frames at 0.54x = ~3.8s
-  local wantFrames = serious and 62 or 45
+  local tail = math.floor(Pacing.foulReplayTail * 30 + 0.5)
+  local wantFrames = (serious and 66 or 50)
   local startI = math.max(1, #self.buf - wantFrames + 1)
   local clip = {}
   for i = startI, #self.buf do clip[#clip + 1] = self.buf[i] end
@@ -112,7 +115,8 @@ function Replay:triggerFoulReplay(foul)
   self.playIdx = 1
   self.playAcc = 0
   self.kind = "foul"
-  self.speed = serious and 0.54 or 0.58
+  self.speed = Pacing.foulReplaySlow
+  self.slowFrom = math.max(1, #clip - tail - 14)
   self.zoom = serious and 1.18 or 1.10
   self.focus = {
     offenderTeam = foul.offenderTeam, offenderSlot = foul.offenderSlot,
@@ -137,6 +141,7 @@ function Replay:triggerCloseChanceReplay(cc)
   self.playIdx = 1
   self.playAcc = 0
   self.kind = "close_chance"
+  self.slowFrom = nil
   self.speed = 0.52
   self.zoom = 1.24
   self.focus = { x = cc.x, y = cc.y, goalX = cc.goalX or cc.x, closeKind = cc.kind }
@@ -153,16 +158,35 @@ function Replay:record(match, dt)
   if match.phase == "intro" or match.phase == "over" or match.phase == "shootout" then return end
   self.closeCooldown = math.max(0, (self.closeCooldown or 0) - dt)
 
-  -- 1. Detect confirmed foul (foulSeq monotonic -> prevents duplicate replays for the same foul!)
+  -- 1. Confirmed foul (foulSeq monotonic -> one replay per foul). The replay waits for the match's
+  --    foul reaction window (out_of_play, cause "foul") to reach REPLAY_PENDING.
   local foul = match.lastFoul
   if foul and foul.seq and foul.seq > self.lastFoulSeq then
     self.lastFoulSeq = foul.seq
     self.closePending = nil
-    -- Capture the exact whistle frame into the rolling buffer before starting foul replay
-    self.buf[#self.buf + 1] = captureFrame(match)
-    if #self.buf > MAX_FRAMES then table.remove(self.buf, 1) end
-    if match.phase ~= "break" then
-      if self:triggerFoulReplay(foul) then return end
+    self.foulPending, self.foulPendingT, self.foulSavedClip = foul, Pacing.foulReplayTail, nil
+  end
+  if self.foulPending then
+    local oop = match.outOfPlay
+    if match.phase ~= "out_of_play" or not oop or oop.cause ~= "foul" then
+      self.foulPending, self.foulSavedClip = nil, nil   -- state changed (fast sim, period end): no replay
+    else
+      if not self.foulSavedClip then
+        self.foulPendingT = self.foulPendingT - dt
+        if self.foulPendingT <= 0 and #self.buf >= 8 then
+          local c = {}
+          for i = math.max(1, #self.buf - 66 + 1), #self.buf do c[#c + 1] = self.buf[i] end
+          self.foulSavedClip = c
+        end
+      end
+      if oop.state == "REPLAY_PENDING" and self.foulSavedClip then
+        local f = self.foulPending
+        self.buf, self.foulPending, self.foulSavedClip = self.foulSavedClip, nil, nil
+        if self:triggerFoulReplay(f) then
+          if match.notifyOutOfPlayReplayStart then match:notifyOutOfPlayReplayStart() end
+          return
+        end
+      end
     end
   end
 
@@ -264,6 +288,7 @@ function Replay:record(match, dt)
     local celeDone = (sp and sp.celePose and sp.t >= 1.35)
     if celeDone or self.pendingT <= 0 or match.phase ~= "goal" then
       self.pending = false
+      self.slowFrom = nil
       self.kind = "goal"
       self.speed = 0.52
       self.zoom = 1.0
@@ -283,6 +308,7 @@ end
 
 function Replay:start(maxFrames)
   if #self.buf < 12 then return false end
+  self.slowFrom = nil
   maxFrames = maxFrames or 110
   local startI = math.max(1, #self.buf - maxFrames + 1)
   local clip = {}
@@ -305,7 +331,8 @@ end
 
 function Replay:update(dt)
   if not self.active or not self.clip then return end
-  self.playAcc = self.playAcc + dt * self.speed
+  local spd = (self.slowFrom and self.playIdx < self.slowFrom) and 1 or self.speed
+  self.playAcc = self.playAcc + dt * spd
   while self.playAcc >= RATE do
     self.playAcc = self.playAcc - RATE
     self.playIdx = self.playIdx + 1

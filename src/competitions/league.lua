@@ -99,6 +99,7 @@ function League.new(teams, userTeam, opts)
     halfSecs = opts.halfSecs or 120,
     difficulty = opts.difficulty or "normal",
     playMode = (opts.playMode == "manager") and "manager" or "player",
+    tiebreak = opts.tiebreak,   -- nil = head-to-head right after points; "goals" = GD, GF, then H2H
     week = 1,
     completed = false,
     weeks = buildSchedule(ids),
@@ -255,6 +256,7 @@ end
 
 -- La Liga Standings:
 -- 1. Points  2. H2H Points (mini-table among tied teams)  3. H2H GD  4. Overall GD  5. Overall GF  6. Fair Play  7. team.id
+-- tiebreak = "goals" (Club Career): 1. Points 2. GD 3. GF 4. H2H points 5. H2H GD 6. Fair Play 7. team.id
 function League:standings()
   local rows = {}
   local map = {}
@@ -292,7 +294,12 @@ function League:standings()
       local tiedSet, sub = {}, {}
       for k = i, j do tiedSet[rows[k].id] = true; sub[#sub + 1] = rows[k] end
       local h2h, hasH2H = computeH2H(self, tiedSet)
+      local goalsFirst = self.tiebreak == "goals"
       table.sort(sub, function(a, b)
+        if goalsFirst then
+          if a.gd ~= b.gd then return a.gd > b.gd end
+          if a.gf ~= b.gf then return a.gf > b.gf end
+        end
         if hasH2H then
           local ha, hb = h2h[a.id], h2h[b.id]
           if ha.pts ~= hb.pts then return ha.pts > hb.pts end
@@ -380,6 +387,7 @@ function League:serialize()
     halfSecs = self.halfSecs,
     difficulty = self.difficulty,
     playMode = self.playMode or "player",
+    tiebreak = self.tiebreak,
     week = self.week,
     completed = self.completed,
     weeks = self.weeks,
@@ -413,6 +421,7 @@ function League.deserialize(data, allTeams)
     halfSecs = data.halfSecs or 120,
     difficulty = data.difficulty or "normal",
     playMode = (data.playMode == "manager") and "manager" or "player",
+    tiebreak = data.tiebreak,
     week = data.week or 1,
     completed = data.completed or false,
     weeks = data.weeks or {},

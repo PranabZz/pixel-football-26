@@ -162,8 +162,8 @@ function M:startSetPiece(kind, team, sx, sy, customLabel, indirect)
     }
     self._restartWall = nil
     self._fkPlan = nil
-    if self.humans > 0 and team == 1 then
-        self.ctrl = taker
+    if self:isHumanTeam(team) then
+        self:setCtrl(team, taker)
     end
     local label = customLabel or ((kind == "throw") and "THROW-IN" or (kind == "corner") and "CORNER KICK"
         or (kind == "freekick") and (isIndirect and "INDIRECT FREE KICK" or "FREE KICK")
@@ -245,8 +245,8 @@ function M:executeSetPiece(dx, dy, speed, vz, receiver, customSpin)
     self.phase, self.setpiece = "play", nil
     self.outOfPlay = nil
     self.outOfPlayState = "BALL_IN_PLAY"
-    if self.humans > 0 and taker.role == "GK" then
-        self.ctrl = nil
+    if self:isHumanTeam(taker.team) and taker.role == "GK" then
+        self:setCtrl(taker.team, nil)
     end
 end
 
@@ -451,10 +451,10 @@ function M:updateSetPiece(dt, input)
         AI.updateFreeKickMovement(self, sp, dt)
     end
 
-    local isHuman = (self.humans > 0 and sp.team == 1)
+    local isHuman = self:isHumanTeam(sp.team)
     if isHuman then
         local taker = sp.taker
-        self.ctrl = taker
+        self:setCtrl(sp.team, taker)
         local mx, my = input.mx or 0, input.my or 0
         local twoSeg = (sp.kind == "freekick" or sp.kind == "corner")
         -- Stage 1 (or non-2-segment restarts): reuse exact normal passing directional input (full 360-degree freedom)

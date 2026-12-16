@@ -1,309 +1,311 @@
--- league_ui.lua — 16-bit pixel UI screens for World League Setup & League Hub (426x240).
-local Pix    = require("src.ui.pixfont")
-local Color  = require("engine.color")
-local Match  = require("src.gameplay.match.match")
-local Nations = require("src.data.nations")
+-- league_ui.lua — World League Setup, Season Hub & Play Style Selector (1280x720 HD UI).
+-- Broadcast sky visual identity with spacious standings, matchweek fixtures, top scorers,
+-- top assists, and Player vs Manager mode cards.
+local T       = require("src.ui.theme")
+local Typo    = require("src.ui.typography")
+local Anim    = require("src.ui.anim")
+local Icons   = require("src.ui.icons")
+local UI      = require("src.ui.components")
 local MenuUI  = require("src.ui.menu_ui")
-local UI = {}
-local UW, UH = 426, 240
+local Color   = require("engine.color")
+local Match   = require("src.gameplay.match.match")
+local Nations = require("src.data.nations")
+
+local LUI = {}
+local C = T.col
+local lg = love and love.graphics
 
 local function teamCol(t)
-  return (t and t.home and t.home.jersey) and Color.hex(t.home.jersey) or { 0.35, 0.65, 0.95, 1 }
+  return (t and t.home and t.home.jersey) and Color.hex(t.home.jersey) or C.cyan
 end
 
 local function halfLabel(idx)
   local opt = Match.HALF_OPTIONS[idx] or Match.HALF_OPTIONS[1]
   local lbl = opt.lbl or opt.label or (math.floor((opt.secs or 120) / 60) .. " MIN")
-  return lbl .. " / HALF (" .. math.floor((opt.secs or 120) * 2 / 60) .. "M TOTAL)"
+  return lbl .. " / HALF"
 end
 
 ---------------------------------------------------------------- League Setup
-function UI.drawLeagueSetup(cfg, sel, hasSave)
-  Pix.ditherBg(UW, UH)
-  Pix.arcadeTitle("WORLD LEAGUE", 0, 5, 2, "center", UW)
-  Pix.print("INTERNATIONAL LEAGUE SEASON", 0, 25, 1, { 0.45, 0.92, 1, 1 }, "center", UW, true)
+function LUI.drawLeagueSetup(cfg, sel, hasSave)
+  Anim.enterScreen("league_setup")
+  UI.background("league", T.mode.lg, { dark = 0.82, atmosphere = 0.95 })
+  local top = UI.header("INTERNATIONAL SEASON  ·  HOME & AWAY TABLE", "WORLD LEAGUE", {
+    icon = "league",
+    accent = T.mode.lg,
+    rightPill = (cfg.size or 8) .. " NATIONS",
+  })
 
+  local pad = T.padX
+  local bottom = UI.contentBottom()
+  local bodyH = bottom - top
   local pool = Nations.all()
   local club = pool[((cfg.teamIdx - 1) % #pool) + 1] or pool[1]
   local diffName = (Match.DIFFICULTIES[Match.DIFF_KEYS[cfg.diffIdx]] or Match.DIFFICULTIES.normal).name:upper()
   local isMgr = (cfg.playMode == "manager")
-  local size = cfg.size or 8
+
+  local leftW = 680
+  UI.panel(pad, top, leftW, bodyH, {
+    fill = C.card, border = C.lineHi, title = "SEASON CONFIGURATION", icon = "settings", accent = T.mode.lg, radius = 16,
+  })
+
   local rows = {
-    { label = "COMPETITION", val = "< WORLD (" .. size .. " NATIONS) >" },
-    { label = "PLAY STYLE",  val = isMgr and "< MANAGER MODE (AI WATCH) >" or "< PLAYER MODE (PLAY) >" },
-    { label = "YOUR TEAM",   val = "< " .. club.name:upper() .. " >", col = teamCol(club), team = club },
-    { label = "MATCH TIME",  val = "< " .. halfLabel(cfg.halfIdx) .. " >" },
-    { label = "DIFFICULTY",  val = "< " .. diffName .. " >" },
-    { label = "START NEW SEASON", action = "start" },
+    { label = "COMPETITION", val = "WORLD LEAGUE (" .. (cfg.size or 8) .. " NATIONS)", icon = "league" },
+    { label = "PLAY STYLE",  val = isMgr and "MANAGER MODE (AI WATCH)" or "PLAYER MODE (PLAY)", icon = "controls" },
+    { label = "YOUR NATION", val = club.name:upper(), icon = "profile" },
+    { label = "MATCH TIME",  val = halfLabel(cfg.halfIdx), icon = "fixtures" },
+    { label = "DIFFICULTY",  val = diffName, icon = "tactics" },
   }
-  if hasSave then
-    rows[#rows + 1] = { label = "RESUME SAVED SEASON", action = "resume" }
+  local sy = top + 52
+  for i, r in ipairs(rows) do
+    local ry = sy + (i - 1) * 50
+    UI.stepper("lg_s" .. i, pad + 20, ry, leftW - 40, 44, r.label, r.val, sel == i,
+      nil, nil, nil, { icon = r.icon, labelW = 190, accent = T.mode.lg })
+    MenuUI.register("lg_rl" .. i, pad + 210, ry, 210, 44, function()
+      if i == 1 then cfg.size = (cfg.size == 8) and 16 or 8
+      elseif i == 2 then cfg.playMode = isMgr and "player" or "manager"
+      elseif i == 3 then cfg.teamIdx = (cfg.teamIdx - 2) % #pool + 1
+      elseif i == 4 then cfg.halfIdx = (cfg.halfIdx - 2) % #Match.HALF_OPTIONS + 1
+      elseif i == 5 then cfg.diffIdx = (cfg.diffIdx - 2) % #Match.DIFF_KEYS + 1 end
+    end)
+    MenuUI.register("lg_rr" .. i, pad + 420, ry, 240, 44, function()
+      if i == 1 then cfg.size = (cfg.size == 8) and 16 or 8
+      elseif i == 2 then cfg.playMode = isMgr and "player" or "manager"
+      elseif i == 3 then cfg.teamIdx = cfg.teamIdx % #pool + 1
+      elseif i == 4 then cfg.halfIdx = cfg.halfIdx % #Match.HALF_OPTIONS + 1
+      elseif i == 5 then cfg.diffIdx = cfg.diffIdx % #Match.DIFF_KEYS + 1 end
+    end)
   end
 
-  local rowH = hasSave and 18 or 20
-  local y0 = 38
-  for i, r in ipairs(rows) do
-    local y = y0 + (i - 1) * (rowH + 3)
-    local act = (i == sel)
-    local fill = act and (r.action == "start" and { 0.10, 0.44, 0.24, 1 } or (r.action == "resume" and { 0.10, 0.34, 0.56, 1 } or { 0.14, 0.32, 0.50, 1 }))
-      or { 0.06, 0.10, 0.17, 0.96 }
-    local bdr = act and { 1, 0.92, 0.22, 1 } or { 0.26, 0.42, 0.62, 1 }
-    Pix.box(16, y, UW - 32, rowH, fill, bdr)
-    if r.action then
-      Pix.print(r.label, 16, y + math.floor((rowH - 7) / 2), 1,
-        act and { 1, 0.95, 0.32, 1 } or { 0.88, 0.96, 1, 1 }, "center", UW - 32, true)
-    else
-      Pix.print(r.label, 24, y + math.floor((rowH - 7) / 2), 1, { 0.72, 0.86, 1, 1 }, "left", 104, true)
-      if r.team and r.team.flag then
-        Nations.drawFlag(r.team, 126, y + 3, 18, rowH - 6)
-      elseif r.col then
-        love.graphics.setColor(r.col)
-        love.graphics.rectangle("fill", 130, y + 4, 6, rowH - 8)
-      end
-      Pix.print(Pix.fit(r.val, 246, 1, 1), 148, y + math.floor((rowH - 7) / 2), 1,
-        act and { 1, 0.94, 0.28, 1 } or { 0.96, 0.98, 1, 1 }, "right", UW - 172, true)
+  local actY = sy + #rows * 50 + 16
+  UI.button("lg_start", pad + 20, actY, leftW - 40, 44, "START NEW SEASON", function() love.keypressed("return") end, {
+    style = "primary", focused = sel == 6, icon = "play",
+  })
+  if hasSave then
+    UI.button("lg_resume", pad + 20, actY + 54, leftW - 40, 42, "RESUME SAVED SEASON", function() love.keypressed("return") end, {
+      style = "secondary", focused = sel == 7, icon = "league",
+    })
+  end
+
+  -- Right: Club Preview & Mode Description
+  local rx = pad + leftW + 24
+  local rw = UI.W - pad - rx
+  UI.panel(rx, top, rw, bodyH, { fill = C.card, border = T.mode.lg, accent = T.mode.lg, radius = 16 })
+  if lg then Nations.drawFlag(club, rx + 24, top + 28, 84, 56) end
+  Typo.draw(club.short or "", rx + 124, top + 28, "label", T.mode.lg, { bold = true })
+  Typo.draw(club.name, rx + 124, top + 48, "h2", C.text, { fit = true, w = rw - 196, bold = true })
+  if club.ratings then
+    UI.ratingBadge(rx + rw - 66, top + 28, club.ratings.ovr, 48)
+    local rsy = top + 112
+    for _, k in ipairs({ { "ATTACK", "att" }, { "MIDFIELD", "mid" }, { "DEFENCE", "def" }, { "KEEPER", "gk" } }) do
+      UI.statBar("lg_nat_" .. k[2], rx + 24, rsy, rw - 48, k[1], club.ratings[k[2]] or 70, { labelW = 100 })
+      rsy = rsy + 30
     end
   end
 
-  local desc = isMgr
-    and "MANAGER: WATCH AI SIMULATE BOTH TEAMS. ADJUST SPEED OR SKIP."
-    or  "PLAYER: CONTROL YOUR SQUAD DIRECTLY WITH KEYBOARD OR TOUCH."
-  Pix.box(16, 195, UW - 32, 20, { 0.05, 0.09, 0.16, 0.96 }, { 0.22, 0.46, 0.68, 1 })
-  Pix.print(Pix.fit(desc, UW - 44, 1, 1), 22, 201, 1, { 0.86, 0.94, 1, 1 }, "center", UW - 44, true)
+  local descY = top + 258
+  if lg then UI.set(C.line, 0.65); lg.rectangle("fill", rx + 24, descY, rw - 48, 1) end
+  Typo.draw(isMgr and "MANAGER MODE" or "PLAYER MODE", rx + 24, descY + 18, "label", T.mode.lg, { bold = true })
+  Typo.wrap(isMgr
+    and "Watch your squad compete tactically with live AI simulation. Adjust speed (1x–4x) or make tactical changes from the touchline."
+    or "Control your squad directly on the pitch across a full home-and-away international league season.",
+    rx + 24, descY + 42, rw - 48, "body", C.text2, { maxLines = 4 })
 
-  MenuUI.navBar("UP/DN:ROW  L/R:EDIT  ENTER:START  ESC:BACK",
-    "< BACK", function() love.keypressed("escape") end,
-    "START >", function() love.keypressed("return") end)
+  UI.button("lg_rand", rx + 24, top + bodyH - 58, rw - 48, 40, "RANDOM NATION", function() love.keypressed("x") end, { style = "back", icon = "star" })
+
+  UI.footer(
+    { { "UP/DN", "ROW" }, { "L/R", "CHANGE" }, { "X", "RANDOM" }, { "ENTER", "START" }, { "ESC", "BACK" } },
+    { "BACK", function() love.keypressed("escape") end },
+    { hasSave and sel == 7 and "RESUME SEASON" or "START SEASON", function() love.keypressed("return") end }
+  )
 end
 
----------------------------------------------------------------- League Hub
-local function drawTabs(league, tab)
-  local tabs = league.completed
-    and { "TABLE", "FIXTURES", "SCORERS", "ASSISTS", "SUMMARY" }
-    or  { "TABLE", "FIXTURES", "SCORERS", "ASSISTS" }
-  local n = #tabs
-  local tw = math.floor((UW - 16 - (n - 1) * 4) / n)
-  for i, name in ipairs(tabs) do
-    local tx = 8 + (i - 1) * (tw + 4)
-    local act = (i == tab)
-    Pix.box(tx, 24, tw, 15, act and { 0.12, 0.42, 0.66, 1 } or { 0.06, 0.10, 0.18, 1 },
-      act and { 1, 0.92, 0.24, 1 } or { 0.24, 0.36, 0.54, 1 })
-    Pix.print(name, tx, 28, 1, act and { 1, 0.94, 0.30, 1 } or { 0.76, 0.86, 0.96, 1 }, "center", tw, true)
-  end
-end
-
-local function drawStandingsTab(league)
+---------------------------------------------------------------- League Hub (Section 9 Structured Table)
+local function drawStandings(league, top, bottom)
+  local pad = T.padX
+  local P = T.pal
   local rows = league:standings()
-  -- Header bar
-  Pix.box(8, 43, UW - 16, 14, { 0.08, 0.16, 0.28, 1 }, { 0.30, 0.52, 0.76, 1 })
+  local w = UI.W - pad * 2
+  UI.panel(pad, top, w, bottom - top, { variant = "light", chamfer = 10 })
+
+  -- Electric Blue table header bar (Section 9)
+  local hdrH = 42
+  if lg then
+    UI.set(P.electricBlue); lg.rectangle("fill", pad + 2, top + 2, w - 4, hdrH)
+  end
+  local hy = top + 14
+  Typo.draw("#", pad + 26, hy, "label", P.white, { bold = true })
+  Typo.draw("TEAM", pad + 94, hy, "label", P.white, { bold = true })
   local cols = {
-    { "#", 12, 16, "left" }, { "CLUB", 30, 126, "left" },
-    { "MP", 160, 24, "right" }, { "W", 188, 22, "right" }, { "D", 214, 22, "right" }, { "L", 240, 22, "right" },
-    { "GF", 266, 26, "right" }, { "GA", 296, 26, "right" }, { "GD", 326, 32, "right" }, { "PTS", 364, 44, "right" },
+    { "P", 640 }, { "W", 710 }, { "D", 775 }, { "L", 840 }, { "GF", 910 }, { "GA", 980 }, { "GD", 1055 }, { "PTS", 1140 },
   }
   for _, c in ipairs(cols) do
-    Pix.print(c[1], c[2], 47, 1, { 0.65, 0.88, 1, 1 }, c[4], c[3])
+    Typo.draw(c[1], c[2] - 26, hy, "label", c[1] == "PTS" and P.arcadeLime or P.white, { align = "right", w = 52, bold = true })
   end
 
-  local shown = math.min(8, #rows)
-  for idx = 1, shown do
-    local r = rows[idx]
-    local y = 59 + (idx - 1) * 19
-    local isUser = (r.team.id == league.userId)
-    local fill = isUser and { 0.12, 0.26, 0.44, 1 } or (idx % 2 == 1 and { 0.06, 0.10, 0.17, 0.95 } or { 0.08, 0.13, 0.21, 0.95 })
-    local bdr = (idx == 1) and { 1, 0.84, 0.20, 1 } or (isUser and { 0.30, 0.86, 1, 1 } or { 0.18, 0.28, 0.42, 1 })
-    Pix.box(8, y, UW - 16, 17, fill, bdr)
-    love.graphics.setColor(teamCol(r.team))
-    love.graphics.rectangle("fill", 10, y + 2, 3, 13)
-    local posCol = (idx == 1) and { 1, 0.90, 0.24, 1 } or { 0.86, 0.92, 1, 1 }
-    Pix.print(tostring(idx), 15, y + 5, 1, posCol, "left", 14, true)
-    local clubName = Pix.fit(r.team.name:upper(), 124, 1, 1)
-    Pix.print(clubName, 30, y + 5, 1, isUser and { 1, 0.94, 0.30, 1 } or { 0.94, 0.96, 1, 1 }, "left", 126, true)
-    Pix.print(tostring(r.mp), 160, y + 5, 1, { 0.84, 0.90, 0.98, 1 }, "right", 24)
-    Pix.print(tostring(r.w),  188, y + 5, 1, { 0.48, 0.98, 0.62, 1 }, "right", 22)
-    Pix.print(tostring(r.d),  214, y + 5, 1, { 0.86, 0.88, 0.92, 1 }, "right", 22)
-    Pix.print(tostring(r.l),  240, y + 5, 1, { 1.00, 0.50, 0.50, 1 }, "right", 22)
-    Pix.print(tostring(r.gf), 266, y + 5, 1, { 0.86, 0.92, 1, 1 }, "right", 26)
-    Pix.print(tostring(r.ga), 296, y + 5, 1, { 0.86, 0.92, 1, 1 }, "right", 26)
-    local gdStr = (r.gd > 0 and "+" or "") .. tostring(r.gd)
-    Pix.print(gdStr, 326, y + 5, 1, r.gd >= 0 and { 0.70, 0.94, 1, 1 } or { 1, 0.62, 0.58, 1 }, "right", 32)
-    Pix.print(tostring(r.pts), 364, y + 5, 1, { 1, 0.92, 0.28, 1 }, "right", 44, true)
-  end
-end
-
-local function drawFixturesTab(league, weekView)
-  local totalWeeks = #league.weeks
-  local wk = math.max(1, math.min(totalWeeks, weekView or league.week))
-  Pix.box(8, 43, UW - 16, 16, { 0.08, 0.16, 0.28, 1 }, { 0.30, 0.52, 0.76, 1 })
-  local tag = (wk == league.week and not league.completed) and " (CURRENT)" or (wk < league.week and " (DONE)" or "")
-  Pix.print("<  MATCHWEEK " .. wk .. " OF " .. totalWeeks .. tag .. "  >", 8, 48, 1,
-    { 1, 0.94, 0.30, 1 }, "center", UW - 16, true)
-
-  local fxList = league:weekFixtures(wk)
-  for i, f in ipairs(fxList) do
-    local y = 65 + (i - 1) * 35
-    local homeT, awayT = league.byId[f.homeId], league.byId[f.awayId]
-    local isUser = (f.homeId == league.userId or f.awayId == league.userId)
-    local fill = isUser and { 0.11, 0.24, 0.42, 1 } or { 0.06, 0.10, 0.17, 0.96 }
-    local bdr = isUser and { 1, 0.90, 0.24, 1 } or { 0.22, 0.34, 0.52, 1 }
-    Pix.box(10, y, UW - 20, 30, fill, bdr)
-    love.graphics.setColor(teamCol(homeT)); love.graphics.rectangle("fill", 12, y + 2, 4, 26)
-    love.graphics.setColor(teamCol(awayT)); love.graphics.rectangle("fill", UW - 16, y + 2, 4, 26)
-
-    local hName = Pix.fit(homeT.name:upper(), 146, 1, 1)
-    local aName = Pix.fit(awayT.name:upper(), 146, 1, 1)
-    Pix.print(hName, 20, y + 7, 1, (f.homeId == league.userId) and { 1, 0.94, 0.30, 1 } or { 0.94, 0.96, 1, 1 }, "left", 150, true)
-    Pix.print(aName, UW - 170, y + 7, 1, (f.awayId == league.userId) and { 1, 0.94, 0.30, 1 } or { 0.94, 0.96, 1, 1 }, "right", 150, true)
-
-    local mid = f.played and (f.hg .. " - " .. f.ag) or "VS"
-    Pix.box(UW / 2 - 26, y + 5, 52, 18, f.played and { 0.04, 0.08, 0.14, 1 } or { 0.12, 0.34, 0.24, 1 }, { 0.35, 0.56, 0.78, 1 })
-    Pix.print(mid, UW / 2 - 26, y + 10, 1, f.played and { 1, 0.92, 0.28, 1 } or { 0.55, 1, 0.70, 1 }, "center", 52, true)
-    local status = f.played and "FULL TIME" or (isUser and "YOUR MATCH" or "UPCOMING")
-    Pix.print(status, 20, y + 19, 1, isUser and { 0.45, 0.92, 1, 1 } or { 0.58, 0.70, 0.84, 1 }, "left", 120)
+  local shown = math.min(10, #rows)
+  local rowH = math.min(44, math.floor((bottom - top - hdrH - 12) / math.max(1, shown)))
+  for i = 1, shown do
+    local r = rows[i]
+    local y = top + hdrH + 4 + (i - 1) * rowH
+    local isU = (r.team.id == league.userId)
+    local rowBg = isU and P.arcadeLime or (i % 2 == 1 and P.cream or T.hex("#E6E2D5"))
+    local txtCol = P.charcoal
+    if lg then
+      UI.set(rowBg); lg.rectangle("fill", pad + 4, y, w - 8, rowH - 2)
+      UI.set(P.borderBlue, 0.35); lg.rectangle("fill", pad + 4, y + rowH - 2, w - 8, 1)
+      -- Leader gold / team identity spine
+      lg.setColor(i == 1 and P.gold or teamCol(r.team))
+      lg.rectangle("fill", pad + 6, y + 4, 5, rowH - 10)
+      Nations.drawFlag(r.team, pad + 54, y + math.floor((rowH - 18) / 2), 26, 16)
+    end
+    Typo.draw(tostring(i), pad + 26, y + math.floor((rowH - 18) / 2), "numSm", txtCol, { bold = true, shadow = false })
+    Typo.draw(r.team.name, pad + 94, y + math.floor((rowH - 18) / 2), "body", txtCol, { fit = true, w = 440, bold = (isU or i == 1), shadow = false })
+    local vals = { r.mp, r.w, r.d, r.l, r.gf, r.ga, (r.gd > 0 and ("+" .. r.gd) or tostring(r.gd)), r.pts }
+    for k, c in ipairs(cols) do
+      Typo.draw(tostring(vals[k]), c[2] - 26, y + math.floor((rowH - 18) / 2), "numSm",
+        txtCol, { align = "right", w = 52, bold = (k == 8 or isU), shadow = false })
+    end
   end
 end
 
-local function drawLeaderTab(rows, title, primaryKey)
-  Pix.box(8, 43, UW - 16, 14, { 0.08, 0.16, 0.28, 1 }, { 0.30, 0.52, 0.76, 1 })
-  Pix.print("#",      14, 47, 1, { 0.65, 0.88, 1, 1 }, "left", 18)
-  Pix.print("PLAYER", 36, 47, 1, { 0.65, 0.88, 1, 1 }, "left", 148)
-  Pix.print("CLUB",  188, 47, 1, { 0.65, 0.88, 1, 1 }, "left", 104)
-  Pix.print("MP",    296, 47, 1, { 0.65, 0.88, 1, 1 }, "right", 28)
-  Pix.print(primaryKey == "goals" and "GOALS" or "ASSISTS", 332, 47, 1, { 1, 0.92, 0.28, 1 }, "right", 46)
-  Pix.print(primaryKey == "goals" and "AST" or "GLS",       382, 47, 1, { 0.65, 0.88, 1, 1 }, "right", 28)
+local function drawFixtures(league, weekView, top, bottom)
+  local pad = T.padX
+  local totalW = #(league.weeks or {})
+  local w = math.max(1, math.min(totalW, weekView or league.week))
+  UI.panel(pad, top, UI.W - pad * 2, 46, { fill = C.surfaceGlass, border = C.lineHi, radius = 12, spine = false })
+  UI.button("lg_wk_prev", pad + 8, top + 6, 120, 34, "PREV", function() love.keypressed("left") end, { style = "back", icon = "arrow_left" })
+  Typo.draw(("MATCHWEEK %d OF %d"):format(w, totalW), pad, top + 12, "h3", C.goldHi, { align = "center", w = UI.W - pad * 2, bold = true })
+  UI.button("lg_wk_next", UI.W - pad - 128, top + 6, 120, 34, "NEXT", function() love.keypressed("right") end, { style = "back", icon = "arrow_right" })
 
+  local ms = (league.weeks and league.weeks[w]) or {}
+  local cols = #ms > 4 and 2 or 1
+  local cw = cols == 2 and math.floor((UI.W - pad * 2 - 20) / 2) or (UI.W - pad * 2)
+  local rh = 64
+  for i, f in ipairs(ms) do
+    local c, r = (i - 1) % cols, math.floor((i - 1) / cols)
+    local x = pad + c * (cw + 20)
+    local y = top + 60 + r * (rh + 12)
+    if y + rh > bottom then break end
+    local hT, aT = league.byId[f.homeId], league.byId[f.awayId]
+    local isU = (f.homeId == league.userId or f.awayId == league.userId)
+    UI.panel(x, y, cw, rh, {
+      fill = isU and C.cardHover or C.card, border = isU and C.gold or C.lineHi, accent = isU and C.gold or T.mode.lg, radius = 12, spine = "left",
+    })
+    local mid = x + math.floor(cw / 2)
+    if lg then
+      Nations.drawFlag(hT, x + 18, y + 21, 32, 20)
+      Nations.drawFlag(aT, x + cw - 50, y + 21, 32, 20)
+    end
+    Typo.draw(hT.name, x + 60, y + 22, "h3", C.text, { fit = true, w = cw / 2 - 108, bold = isU })
+    Typo.draw(f.played and (f.hg .. " - " .. f.ag) or "VS", mid - 48, y + 20, "numMd", C.goldHi, { align = "center", w = 96, bold = true })
+    Typo.draw(aT.name, mid + 48, y + 22, "h3", C.text, { align = "right", w = cw / 2 - 110, fit = true, bold = isU })
+  end
+end
+
+local function drawScorers(league, isGoals, top, bottom)
+  local pad = T.padX
+  local rows = isGoals and league:topScorers(10) or league:topAssists(10)
+  UI.panel(pad, top, UI.W - pad * 2, bottom - top, {
+    fill = C.card, border = C.lineHi, title = isGoals and "TOP SCORERS" or "TOP ASSISTS",
+    icon = isGoals and "attack" or "tactics", accent = T.mode.lg, radius = 16,
+  })
   if #rows == 0 then
-    Pix.box(24, 96, UW - 48, 36, { 0.06, 0.10, 0.18, 0.95 }, { 0.26, 0.44, 0.66, 1 })
-    Pix.print("NO " .. title .. " RECORDED YET", 24, 110, 1, { 0.84, 0.92, 1, 1 }, "center", UW - 48, true)
+    Typo.draw("NO SEASON STATS YET — PLAY MATCHES TO TRACK LEADERS", pad, top + 160, "h3", C.muted, { align = "center", w = UI.W - pad * 2 })
     return
   end
-
-  for i = 1, math.min(8, #rows) do
-    local r = rows[i]
-    local y = 59 + (i - 1) * 19
-    local fill = (i == 1) and { 0.14, 0.24, 0.38, 1 } or (i % 2 == 1 and { 0.06, 0.10, 0.17, 0.95 } or { 0.08, 0.13, 0.21, 0.95 })
-    Pix.box(8, y, UW - 16, 17, fill, (i == 1) and { 1, 0.84, 0.20, 1 } or { 0.18, 0.28, 0.42, 1 })
-    Pix.print(tostring(i), 14, y + 5, 1, i == 1 and { 1, 0.90, 0.24, 1 } or { 0.86, 0.92, 1, 1 }, "left", 18, true)
-    local pLabel = ((r.num and ("#" .. r.num .. " ") or "") .. (r.name or "")):upper()
-    Pix.print(Pix.fit(pLabel, 146, 1, 1), 36, y + 5, 1, { 0.96, 0.98, 1, 1 }, "left", 148, true)
-    Pix.print(Pix.fit(r.teamShort or "", 100, 1, 1), 188, y + 5, 1, { 0.55, 0.88, 1, 1 }, "left", 104)
-    Pix.print(tostring(r.mp or 0), 296, y + 5, 1, { 0.84, 0.90, 0.98, 1 }, "right", 28)
-    local pVal = primaryKey == "goals" and r.goals or r.assists
-    local sVal = primaryKey == "goals" and r.assists or r.goals
-    Pix.print(tostring(pVal or 0), 332, y + 5, 1, { 1, 0.92, 0.28, 1 }, "right", 46, true)
-    Pix.print(tostring(sVal or 0), 382, y + 5, 1, { 0.72, 0.88, 1, 1 }, "right", 28)
+  for i, r in ipairs(rows) do
+    local y = top + 54 + (i - 1) * 40
+    if y + 36 > bottom - 10 then break end
+    if lg then
+      UI.set(i == 1 and T.alpha(C.gold, 0.14) or T.alpha(C.base, 0.6))
+      lg.rectangle("fill", pad + 18, y, UI.W - pad * 2 - 36, 34, 8, 8)
+    end
+    Typo.draw(tostring(i), pad + 32, y + 8, "numSm", i == 1 and C.goldHi or C.text2, { bold = true })
+    Typo.draw(r.name, pad + 72, y + 8, "h3", C.text, { bold = i == 1 })
+    Typo.draw(r.teamShort, pad + 560, y + 9, "label", T.mode.lg)
+    Typo.draw(tostring(isGoals and r.goals or r.assists), UI.W - pad - 110, y + 7, "numMd", C.goldHi, { align = "right", w = 70, bold = true })
   end
 end
 
-local function drawSummaryTab(league)
-  local s = league:summary()
-  Pix.box(10, 44, UW - 20, 44, { 0.12, 0.24, 0.40, 1 }, { 1, 0.86, 0.22, 1 })
-  Pix.print("LEAGUE CHAMPIONS", 10, 50, 1, { 1, 0.92, 0.28, 1 }, "center", UW - 20, true)
-  local champ = s.champion and s.champion.name:upper() or "TBD"
-  local fitted, sc = Pix.fit(champ, UW - 36, 2, 1)
-  Pix.print(fitted, 18, 63, sc, { 1, 1, 1, 1 }, "center", UW - 36, true)
+function LUI.drawLeagueHub(league, tab, weekView)
+  Anim.enterScreen("league_hub")
+  UI.background("league", T.mode.lg, { dark = 0.84, atmosphere = 0.9 })
+  local totalW = #(league.weeks or {})
+  local top = UI.header("WORLD LEAGUE  ·  MATCHWEEK " .. math.min(league.week, totalW) .. " OF " .. totalW,
+    league:userTeam() and league:userTeam().name or "WORLD LEAGUE", {
+      icon = "league", accent = T.mode.lg, rightPill = league.completed and "SEASON COMPLETE" or ("WEEK " .. league.week),
+    })
 
-  local cards = {
-    { "GOLDEN BOOT", s.topScorer and (s.topScorer.name:upper() .. " (" .. s.topScorer.goals .. "G)") or "NONE" },
-    { "TOP ASSISTS", s.topAssist and (s.topAssist.name:upper() .. " (" .. s.topAssist.assists .. "A)") or "NONE" },
-    { "BEST ATTACK", s.bestAttack and (s.bestAttack.team.short .. " (" .. s.bestAttack.gf .. " GF)") or "NONE" },
-    { "BEST DEFENSE", s.bestDefense and (s.bestDefense.team.short .. " (" .. s.bestDefense.ga .. " GA)") or "NONE" },
+  local pad = T.padX
+  local tabs = {
+    { label = "STANDINGS", icon = "standings" },
+    { label = "FIXTURES",  icon = "fixtures" },
+    { label = "SCORERS",   icon = "attack" },
+    { label = "ASSISTS",   icon = "tactics" },
   }
-  for i, c in ipairs(cards) do
-    local col = (i - 1) % 2
-    local row = math.floor((i - 1) / 2)
-    local x = 10 + col * 206
-    local y = 94 + row * 42
-    Pix.box(x, y, 200, 36, { 0.06, 0.10, 0.18, 0.96 }, { 0.28, 0.48, 0.72, 1 })
-    Pix.print(c[1], x + 8, y + 6, 1, { 0.45, 0.90, 1, 1 }, "left", 184, true)
-    Pix.print(Pix.fit(c[2], 184, 1, 1), x + 8, y + 20, 1, { 1, 0.94, 0.30, 1 }, "left", 184, true)
-  end
+  if league.completed then tabs[#tabs + 1] = { label = "SUMMARY", icon = "achievements" } end
+  UI.tabs("lg_tab_", tabs, tab, pad, top, UI.W - pad * 2, 42, function(i)
+    if league._onTab then league._onTab(i) end
+  end, { accent = T.mode.lg })
 
-  Pix.box(10, 180, UW - 20, 28, { 0.05, 0.09, 0.16, 0.96 }, { 0.22, 0.38, 0.58, 1 })
-  Pix.print(("TOTAL MATCHES: %d   ·   TOTAL GOALS: %d"):format(s.totalMatches, s.totalGoals),
-    10, 189, 1, { 0.92, 0.96, 1, 1 }, "center", UW - 20, true)
-end
-
-function UI.drawLeagueHub(league, tab, weekView)
-  Pix.ditherBg(UW, UH)
-  -- Top header bar
-  Pix.box(0, 0, UW, 20, { 0.05, 0.09, 0.16, 1 }, nil)
-  Pix.print("PIXEL LEAGUE", 10, 6, 1, { 1, 0.92, 0.26, 1 }, "left", 160, true)
-  local wkStr = league.completed and "SEASON COMPLETE" or ("MATCHWEEK " .. league.week .. " / " .. #league.weeks)
-  Pix.print(wkStr, 170, 6, 1, { 0.45, 0.92, 1, 1 }, "center", 140, true)
-  local halfMin = math.floor((league.halfSecs or 120) / 60)
-  local modeTag = (league.playMode == "manager") and "MGR" or "PLY"
-  Pix.print(modeTag .. " · " .. halfMin .. "M", UW - 104, 6, 1,
-    (league.playMode == "manager") and { 0.45, 0.96, 0.68, 1 } or { 0.86, 0.92, 1, 1 }, "right", 94, true)
-
-  drawTabs(league, tab)
-
-  if tab == 1 then
-    drawStandingsTab(league)
-  elseif tab == 2 then
-    drawFixturesTab(league, weekView)
-  elseif tab == 3 then
-    drawLeaderTab(league:topScorers(8), "GOALS", "goals")
-  elseif tab == 4 then
-    drawLeaderTab(league:topAssists(8), "ASSISTS", "assists")
+  local bodyTop = top + 58
+  local bottom = UI.contentBottom()
+  if tab == 1 then drawStandings(league, bodyTop, bottom)
+  elseif tab == 2 then drawFixtures(league, weekView, bodyTop, bottom)
+  elseif tab == 3 or tab == 4 then drawScorers(league, tab == 3, bodyTop, bottom)
   else
-    drawSummaryTab(league)
-  end
-
-  local actWord = (league.playMode == "manager") and "WATCH" or "PLAY"
-  local foot
-  if league.completed then
-    foot = "1-5/TAB:VIEWS  ENTER:NEW SEASON  ESC:MENU"
-  elseif tab == 2 then
-    foot = "TAB:VIEWS  L/R:WEEK  ENTER:" .. actWord .. " MATCH  ESC:MENU"
-  else
-    foot = "1-4/TAB:VIEWS  ENTER:" .. actWord .. " WEEK " .. league.week .. "  ESC:MENU"
-  end
-  local cLbl = league.completed and "NEW SEASON >" or (actWord .. " MATCH >")
-  MenuUI.navBar(foot,
-    "< MENU", function() love.keypressed("escape") end,
-    cLbl, function() love.keypressed("return") end)
-end
-
----------------------------------------------------------------- Post-Kit Play Style Screen
-function UI.drawPlayStyle(sel)
-  Pix.ditherBg(UW, UH)
-  Pix.arcadeTitle("CHOOSE PLAY STYLE", 0, 14, 2, "center", UW)
-  Pix.print("HOW DO YOU WANT TO PLAY THIS MATCH?", 0, 40, 1, { 0.65, 0.88, 1, 1 }, "center", UW, true)
-
-  local cards = {
-    {
-      title = "PLAYER MODE",
-      tag = "DIRECT CONTROL",
-      desc = "CONTROL YOUR SQUAD DIRECTLY WITH KEYBOARD OR MOBILE TOUCH CONTROLS.",
-      col = { 0.20, 0.85, 1.00, 1 },
-    },
-    {
-      title = "MANAGER MODE",
-      tag = "AI SIMULATION",
-      desc = "WATCH BOTH TEAMS PLAY LIVE. ADJUST 1X-4X SPEED OR SKIP TO RESULT.",
-      col = { 0.35, 0.96, 0.62, 1 },
-    },
-  }
-  for i, c in ipairs(cards) do
-    local x = 16 + (i - 1) * 202
-    local y, w, h = 62, 192, 134
-    local active = (sel == i)
-    local fill = active and { 0.12, 0.28, 0.46, 1 } or { 0.06, 0.09, 0.16, 0.96 }
-    local bdr  = active and { 1, 0.90, 0.22, 1 } or { 0.28, 0.44, 0.66, 1 }
-    Pix.box(x, y, w, h, fill, bdr)
-    Pix.box(x + 12, y + 12, w - 24, 16, active and { 0.08, 0.18, 0.30, 1 } or { 0.05, 0.07, 0.12, 1 }, c.col)
-    Pix.print(c.tag, x + 12, y + 17, 1, c.col, "center", w - 24, true)
-    Pix.print(c.title, x + 8, y + 40, 1, { 1, 0.94, 0.35, 1 }, "center", w - 16, true)
-    Pix.printWrapped(c.desc, x + 12, y + 58, 1, { 0.88, 0.94, 1, 1 }, "center", w - 24, 4, true)
-    if active then
-      Pix.print("SELECTED", x, y + 114, 1, { 0.48, 1, 0.62, 1 }, "center", w, true)
+    local champ = league:standings()[1]
+    UI.panel(pad, bodyTop, UI.W - pad * 2, 220, { fill = C.card, border = C.gold, accent = C.gold, radius = 16 })
+    Icons.draw("worldcup", UI.W / 2 - 24, bodyTop + 26, 48, { tint = C.gold })
+    Typo.draw("LEAGUE CHAMPIONS", pad, bodyTop + 86, "label", C.goldHi, { align = "center", w = UI.W - pad * 2, bold = true })
+    if champ then
+      Typo.draw(champ.team.name, pad, bodyTop + 114, "display", C.text, { align = "center", w = UI.W - pad * 2, bold = true })
+      Typo.draw(champ.pts .. " POINTS  ·  GD " .. (champ.gd > 0 and ("+" .. champ.gd) or champ.gd),
+        pad, bodyTop + 168, "h3", C.cyan, { align = "center", w = UI.W - pad * 2 })
     end
   end
 
-  MenuUI.navBar("LEFT/RIGHT: CHOOSE    ENTER: KICK OFF    ESC: BACK",
-    "< BACK", function() love.keypressed("escape") end,
-    "KICK OFF >", function() love.keypressed("return") end)
+  local confirmLbl = league.completed and "NEW SEASON" or "PLAY NEXT MATCH"
+  UI.footer(
+    { { "TAB", "VIEWS" }, { "L/R", "WEEK" }, { "ENTER", confirmLbl }, { "ESC", "MENU" } },
+    { "MENU", function() love.keypressed("escape") end },
+    { confirmLbl, function() love.keypressed("return") end }
+  )
 end
 
-return UI
+---------------------------------------------------------------- Play Style selector
+function LUI.drawPlayStyle(sel)
+  Anim.enterScreen("playstyle")
+  UI.background("league", T.mode.lg, { dark = 0.84, atmosphere = 0.9 })
+  local top = UI.header("WORLD LEAGUE  ·  MATCH CONTROL", "CHOOSE PLAY STYLE", {
+    icon = "controls", accent = T.mode.lg,
+  })
+  local pad = T.padX
+  local cw = math.floor((UI.W - pad * 2 - 32) / 2)
+  local ch = 360
+  local y = top + 30
+  local opts = {
+    { title = "PLAYER MODE",  icon = "controls", acc = C.greenHi, desc = "Take direct control of your squad on the pitch using keyboard, gamepad, or touch controls." },
+    { title = "MANAGER MODE", icon = "tactics",  acc = T.mode.lg, desc = "Manage from the touchline as AI plays out the match. Adjust simulation speed from 1x to 4x." },
+  }
+  for i, o in ipairs(opts) do
+    local x = pad + (i - 1) * (cw + 32)
+    local act = (sel == i)
+    UI.panel(x, y, cw, ch, { fill = act and C.cardHover or C.card, border = act and C.gold or C.lineHi, accent = o.acc, focus = act, radius = 16 })
+    Icons.badge(o.icon, x + math.floor((cw - 72) / 2), y + 48, 72, o.acc, { radius = 18, iconSize = 48 })
+    Typo.draw(o.title, x, y + 144, "h1", act and C.goldHi or C.text, { align = "center", w = cw, bold = true })
+    Typo.wrap(o.desc, x + 40, y + 194, cw - 80, "body", C.text2, { align = "center", maxLines = 4 })
+    UI.button("ps_pick_" .. i, x + 80, y + ch - 72, cw - 160, 44, act and "SELECTED" or "CHOOSE", function()
+      love.keypressed(i == 1 and "left" or "right")
+      love.keypressed("return")
+    end, { style = act and "primary" or "default" })
+  end
+
+  UI.footer(
+    { { "L/R", "CHOOSE" }, { "ENTER", "KICK OFF" }, { "ESC", "BACK" } },
+    { "BACK", function() love.keypressed("escape") end },
+    { "CONTINUE", function() love.keypressed("return") end }
+  )
+end
+
+return LUI

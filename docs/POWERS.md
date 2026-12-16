@@ -1,42 +1,63 @@
-# Arcade powers — design and status
+# Arcade powers — specialist system
 
-Powers are **World Cup only** (decided 2026-12-15). They appear once the saved tournament has more than 10 user goals (`WC:powersUnlocked`).
-Kick-Off, World League and Training never get powers.
+Powers are used in the **World Cup** (once the saved tournament has more than 10 user goals, `WC:powersUnlocked`),
+**Club Career** and **Kick-Off** (Kick-Off earns no power XP). World League, Training and LAN PvP never get powers.
+
+## The idea
+
+Every team has three **specialists**: one forward (ATTACK), one midfielder (MIDFIELD) and one defender (DEFENCE).
+Each specialist has one power, its own level (the power's saved level) and its own charge bar. The bar fills only
+from real match events. When it is full, the power is **READY** and only that player can use it, with that role's
+input. Keepers are never specialists. The AI has exactly the same system.
+
+| Role | Charge (catalog `SPECIALISTS`) | Input | Starter power | Other powers |
+|---|---|---|---|---|
+| Attack | 2 shots on target (goal or keeper save; one per struck shot; own goals and shootouts never count) | F · LT+B · ATK button | Power Shot | Phantom Curve (Power Shot lv 3) |
+| Midfield | 5 completed passes in a row (the streak resets when the team loses the ball) | G · LT+Y · MID button | Thunder Pass | — |
+| Defence | 2 clean tackles (counts only if the tackler's team owns the ball within 1.5 s, in play; fouls never count) | H · LT+X · DEF button | Freeze Field | — |
+
+Progress is shared by the team in that role's category; it is not limited to the specialist's own actions.
+A READY charge is kept while the specialist is on the bench, and also after a red card, but neither can use it.
+A power never moves to another player.
 
 ## Where things live
 
 | Responsibility | File |
 |---|---|
-| Definitions: names, categories, unlocks, cooldowns, uses, level curves, XP rules, AI tuning | `src/gameplay/abilities/powers/catalog.lua` |
-| Account level, power XP and levels 1–10, unlocks, loadout validation, AI loadouts | `src/gameplay/abilities/powers/progression.lua` (pure, no I/O) |
-| In-match state and the single activation path `match:usePower(team, id)` | `src/gameplay/abilities/powers/power_runtime.lua` (Match mixin) |
-| One effect per power: `blocked` / `activate` / `resolve` | `src/gameplay/abilities/powers/effects/<id>.lua` |
-| AI: which power and when (decision only) | `src/ai/decisions/powers.lua`, ticked by `M:aiPowers` in `src/ai/controllers/match_ai.lua` |
-| Save file (`power_profile.lua`, keeps a `.bak`, sandboxed load) | `src/data/power_profile.lua`, `src/data/save_file.lua` |
-| World Cup wiring (loadouts in, progression out) | `main.lua` `M.wcPowers`, `M.recordWorldCupPowers` |
-| Tests | `tests/powers.lua` |
+| Every number: powers, specialist roles/thresholds/inputs, `roles` compatibility per power, AI tuning | `src/gameplay/abilities/powers/catalog.lua` |
+| Who can be which specialist; repair of saved choices (`resolve`, `candidates`, `powersFor`) | `src/gameplay/abilities/powers/specialists.lua` (pure) |
+| Levels, XP, unlocks, saved assignments (`specialists`, `setSpecialist`, `specialistLoadout`, `aiLoadout`) | `src/gameplay/abilities/powers/progression.lua` (pure) |
+| In-match charge, readiness, event dedupe and the one activation path `match:usePower(team, role or id)` | `src/gameplay/abilities/powers/power_runtime.lua` (Match mixin) |
+| Effects `blocked` / `activate` / `resolve` (actor = the specialist) | `src/gameplay/abilities/powers/effects/<id>.lua` |
+| Event hooks | shots: `ball_update.lua` (`scored`, keeper save) · passes: `match:recordCompletedPass` · tackles: `player_movement.lua` / `tackling.lua` |
+| AI (decision only, values per power) | `src/ai/decisions/powers.lua`, ticked by `M:aiPowers` |
+| Power Lab (team picker, 3 specialist panels, power picker with Level 1 stats) | `src/ui/power_lab_ui.lua`, opened by `main.lua` `M.openPowerLab` |
+| HUD strip + ready / activation callouts | `src/ui/hud.lua` `Hud.drawSpecialists` |
+| Touch ATK / MID / DEF buttons | `src/input/mobile/touch.lua` |
+| Match wiring + cinematic for shot powers | `main.lua` `M.careerPowers`, `M.specialistCine`, `M.SPEC_KEYS` |
+| Save (`power_profile.lua`: `specialists[teamId][role] = {player, power}`, `lastTeam`) | `src/data/power_profile.lua` |
+| Tests | `tests/powers.lua`, `tests/specialists.lua` |
 
 ## Rules
 
-- **One execution path.** Human input and AI both call `match:usePower`, so both get the same checks: phase, cooldown, uses, the power's own conditions and "one live power per team". AI never applies an effect itself.
-- **Data, not code.** Every tunable number lives in `catalog.lua`, and unlock requirements are data (`starter`, `powerLevel`, `accountLevel`, `stat`).
-- **No fake powers.** A power can be equipped only if it has `implemented = true` and an effect module; a test checks the two lists match. The other 19 powers are listed as "in development".
-- **XP comes from outcomes.** Activating a power alone earns 0 XP, and each power's XP is capped per match (`POWER_XP_MATCH_CAP`). Each World Cup fixture counts once (key = user, stage, group day and both team ids).
-- **Difficulty means better decisions, not stronger powers.** It changes how often the AI thinks, its chance threshold, its mistake rate and whether it saves its last use. AI levels come from difficulty (easy 1–3, normal 3–5, pro 5–7, world class 7–10) and are seeded per opponent, so they are fixed for the match. Personality (from the nation's tactic) only changes preference weights.
-- **Normalisation.** `progression.matchLoadout(profile, true)` and `aiLoadout(..., true)` put every power at `NORMALISED_LEVEL` without touching the save. No UI exposes this yet.
+- **One execution path.** Human keys, touch, controller, the LAN joiner and AI all call `match:usePower`. It checks the phase, that the specialist is on the pitch and not sent off, READY, uses, cooldown and one live power per team, then the power's own conditions. A failed activation keeps the charge. A successful one uses the charge and resets **that role's** progress only.
+- **Events count once.** Each counted event has a key (shot count, pass count, tackle count). Repeats and events that arrive while the power is already READY are rejected and logged.
+- **Assignments are stored by stable player id** (`teamId * 100 + squadSlot` for nations; career clubs use their own ids), never by list index. Every match start runs `Spec.resolve`, so a changed squad, new season, transfer or bad save is repaired role by role. The other roles stay as they are.
+- **Compatibility is explicit.** Each power lists `roles`; a power with none (Guardian Keeper) fits no specialist. Only `implemented = true` powers with an effect module can be picked (test-checked).
+- **AI.** It uses the same specialists, thresholds and levels (from difficulty) and the same path. It acts only when the power's situation value beats its difficulty threshold: xG for shots, a crowded lane for Phantom Curve, a forward in space for Thunder Pass, danger and pressure for Freeze Field. Difficulty changes decision quality only.
+- **Debug (F1).** The overlay lists each specialist, progress, cooldown, uses, why it is blocked, the last AI decision with its values, and the latest counted / rejected / ready / use / fail events (`match.specLog`).
+- **Multiplayer.** LAN PvP has no powers. If enabled, the joiner's `input.specialist` is a one-shot edge and the host validates it (host-authoritative), so clients never create progress.
 
-## Power Shot (complete vertical slice)
+## Implemented powers
 
-- **Needs:** possession by an outfield player, 5 team passes since the team last used a power, and the goal within 420 px. It has 2 uses and a 45 s cooldown.
-- **Effect:** a real ball, aimed just inside the far post away from the keeper. Level scales pace (420→640 px/s) and narrows aim spread (0.07→0.04 rad). The arc is capped near bar height, so it is a driven shot, never a dipping lob.
-- **Normal rules still apply:** it uses the goal frame, defender blocks and keeper saves. Unlike the old one-use Power Shot, it never forces a goal.
-- **Outcome logged:** `goal` (30 XP), `onTarget` = keeper stopped it (12 XP), `blocked` (4 XP), `missed` (0 XP).
-- **Measured** (`tests/powers.lua`, 60 shots each, 320 px, keeper set): level 1 scores about 50%, level 10 about 72%. In AI-vs-AI soak matches the AI uses it about once per match.
-- **Human controls:** pick POWER SHOT in the World Cup power picker. The existing ability button (F / touch power button) and its cinematic then go through `usePower`.
+- **Power Shot** (attack): the specialist must have the ball within 420 px of goal. It is a real, saveable rising strike; level scales pace and accuracy. Outcomes: goal / onTarget / blocked / missed.
+- **Phantom Curve** (attack): the specialist must have the ball within 380 px. It swings wide and bends back towards the far post. The swing is scripted, but the last 20 % is free flight, so keepers, the frame and blocks still apply. Uses the spinner cinematic.
+- **Thunder Pass** (midfield): the specialist must have the ball and a team-mate ahead. A fast, low pass leads the receiver's run and can be intercepted. Outcomes: completed / intercepted.
+- **Freeze Field** (defence): needs an opponent within the radius. Outfield opponents in range move slower for a few seconds (`p.slowT` / `p.slowMul`; they are never stopped). Outcomes: regain / slowed.
 
 ## Known gaps
 
-- **Remaining powers:** the other 19 have data only (no effects). Spinner Shot and Freezer remain the old one-use picker abilities until they are rebuilt as Phantom Curve and Freeze Field. Freezer still freezes the keeper.
-- **Missing stat sources:** progression counts matches, wins, goals, completed passes, saves, tackles, 3-goal matches and comeback wins. Curved or outside-the-box goals, skill moves, dribbles, aerial, physical and team-play stats are not recorded yet, so those unlocks can't complete yet. That only matters once those powers exist.
-- **UI:** there is no Power Lab, Progression or Profile screen yet. There is no three-slot loadout screen or three-button HUD, no pre-match view of the AI loadout, and no level-up notification (`comp.powerReport` holds the last report).
-- **Keeper blind band (pre-existing):** a shot passing 7.5–14 px from a keeper who doesn't dive goes in. This affects all shots. It is not fixed here, because fixing it would change gameplay everywhere.
+- The other 16 powers are data only ("SOON" in the picker). There is still no midfield or defence alternative to pick.
+- Curved / outside-the-box goals, skill moves, dribbles, aerial, physical and team-play stats are not recorded, so those unlocks can't complete yet.
+- The legacy World Cup ability picker (Power Shot / Spinner / Freezer, before powers unlock) is unchanged and does not use specialists.
+- Keeper blind band (pre-existing): a shot passing 7.5–14 px from a keeper who doesn't dive goes in.

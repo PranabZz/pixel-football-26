@@ -8,6 +8,8 @@ local MenuUI = {
   buttons = {},   -- { id, x, y, w, h, action, enabled }
   pressedId = nil,
   pressT = 0,
+  hoverId = nil,
+  hdMode = false, -- true when current frame is rendered in 1280x720 HD UI space
 }
 
 local UW, UH = 426, 240
@@ -16,8 +18,15 @@ function MenuUI.isMobile()
   return Touch.enabled == true
 end
 
-function MenuUI.begin()
+function MenuUI.begin(hd)
   MenuUI.buttons = {}
+  MenuUI.hdMode = (hd == true)
+end
+
+function MenuUI.hover(ux, uy)
+  local b = MenuUI.hitTest(ux, uy)
+  MenuUI.hoverId = b and b.id or nil
+  return MenuUI.hoverId
 end
 
 function MenuUI.register(id, x, y, w, h, action, enabled)

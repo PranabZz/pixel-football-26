@@ -9,6 +9,7 @@ local inOwnBox = Pitch.inOwnBox
 local Vec = require("src.physics.vectors.vector2d")
 local clamp = require("src.physics.interpolation.interpolation").clamp
 local dist = Vec.distance
+local Pacing = require("src.gameplay.match.pacing")
 
 local Discipline = {}
 
@@ -26,6 +27,7 @@ function M:sendOff(p, reason)
     if b.owner == p then b.owner = nil end
     if b.passTarget == p then b.passTarget = nil end
     if self.ctrl == p then self.ctrl = nil end
+    if self.ctrl2 == p then self.ctrl2 = nil end
     for _, list in ipairs(self.chasers or {}) do
         for i = #list, 1, -1 do if list[i] == p then table.remove(list, i) end end
     end
@@ -140,8 +142,11 @@ function M:whistleFoul(offender, victim, x, y, reason, severity)
         isPenalty = isPenalty,
         cardText = cardText,
     }
-    self:startSetPiece(isPenalty and "penalty" or "freekick", team, x, y,
-        isPenalty and "PENALTY!" or "FREE KICK!")
+    -- Dead ball first (reaction, referee, replay), then the set piece; fastSim restarts at once.
+    self:beginOutOfPlay(isPenalty and "penalty" or "freekick", team, x, y, {
+        cause = "foul", actor = offender, victim = victim, wantsReplay = true,
+        customLabel = isPenalty and "PENALTY!" or "FREE KICK!",
+        minDuration = Pacing.foulWindow(severity, isPenalty), severity = severity })
     self:say(isPenalty and ("PENALTY! — " .. offender.name .. ": " .. reason)
         or (cardText and (cardText .. " — " .. reason)) or (offender.name .. " — " .. reason), 2.6)
     return true

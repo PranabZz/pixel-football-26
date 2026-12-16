@@ -93,11 +93,11 @@ function M:performHeader(p, action, target, deferred, aimX, aimY)
     if not ev.eligible then return false end
     local gx = self:oppGoalX(p.team)
     local attacking = math.abs(gx - p.x) < 270
-    local isHuman = (self.humans > 0 and p == self.ctrl)
+    local isHuman = self:isCtrl(p)
     -- Human in valid bicycle zone gets reliable execution; AI rolls attribute-weighted bicycleChance!
     local bicycle = (ev.kind == "bicycle") and (isHuman or rand() < math.max(0.55, ev.bicycleChance or 0.55))
     local dx, dy, power, vz
-    local isShot = (action == "shoot" or (action == "ai" and attacking and p.role == "FWD"))
+    local isShot = (action == "shoot" or (action == "ai" and attacking))
     if isShot then
         local gk = self:get(3 - p.team, 1)
         local side = (gk and gk.y > H / 2) and -1 or 1
@@ -120,8 +120,8 @@ function M:performHeader(p, action, target, deferred, aimX, aimY)
         end
         vz = 58
     else
-        -- Defensive clearance header: decisive, high & away from danger!
-        dx, dy = norm(self:atkDir(p.team), (rand() - 0.5) * 1.1)
+        -- Defensive clearance header: decisive, high, upfield and back towards the middle (not into touch)
+        dx, dy = norm(self:atkDir(p.team), (rand() - 0.5) * 0.5 + (H / 2 - p.y) / H * 0.9)
         power = math.max(285, (ev.headPower or 270) * 1.05)
         vz = 115
     end
@@ -169,7 +169,7 @@ function M:performVolley(p, power)
     -- Volleys have natural timing/height variance driven by individual volleys & finishing attributes
     local heightPen = math.abs(b.z - 16) / 16
     local df = self:diffFor(p.team)
-    local errScale = ((self.humans > 0 and p == self.ctrl) and 0.90 or df.shotErr)
+    local errScale = (self:isCtrl(p) and 0.90 or df.shotErr)
     local volStat = (p.attrs and p.attrs.volleys) or (50 + p.sht * 8)
     local spread = clamp(0.28 - (volStat - 37) * 0.0038 + heightPen * 0.14, 0.05, 0.36) * (0.7 + power * 0.5) * errScale
     local ang = atan2(dy, dx) + (rand() - 0.5) * spread
@@ -289,16 +289,16 @@ function M:keeperDistribute(p, mode, power, ix, iy)
         self:startKick(p, ux, uy, speed, vz, "pass", true)
     end
     -- Immediately hand user control back to nearest outfielder after GK releases!
-    if self.humans > 0 and p.team == 1 and self.ctrl == p then
+    if self:isHumanTeam(p.team) and self:ctrlOf(p.team) == p then
         local bestOut, bd
         for slot = 2, TEAM_SIZE do
-            local q = self:get(1, slot)
+            local q = self:get(p.team, slot)
             if q and not q.dismissed then
                 local d = dist(q, self.ball)
                 if not bd or d < bd then bestOut, bd = q, d end
             end
         end
-        if bestOut then self.ctrl = bestOut end
+        if bestOut then self:setCtrl(p.team, bestOut) end
     end
     return true
 end

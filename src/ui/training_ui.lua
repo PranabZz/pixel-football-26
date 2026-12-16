@@ -1,40 +1,41 @@
 -- Training Ground UI.
---  Menus (426x240 UI canvas, Kit components): hub with six sections, section lists.
+--  Menus (1280x720 HD UI via components.lua): hub with six sections, section lists.
 --  In-session overlay (match canvas, VW x VH): lesson brief, step bar, feedback, demo badge,
 --  skill-game HUD + results, drill HUD with opposition level, free-training bar.
--- Every button registers a hit rect (mouse + touch) and keyboard focus works on menus (UI.key).
 local Pix      = require("src.ui.pixfont")
-local Kit      = require("src.ui.kit")
 local Th       = require("src.ui.theme")
+local Typo     = require("src.ui.typography")
+local Anim     = require("src.ui.anim")
+local Icons    = require("src.ui.icons")
+local HD       = require("src.ui.components")
 local Training = require("src.gameplay.training.training")
 local Progress = require("src.gameplay.training.progress")
 local MenuUI   = require("src.ui.menu_ui")
 
 local UI = {}
 local C = Th.col
-local UW, UH = Th.UW, Th.UH
 local ACCENT = Th.mode.tr
+local lg = love and love.graphics
 
 UI.sel = 1            -- keyboard focus on the current menu
 UI.items = {}         -- { fn } in focus order, rebuilt every draw
 UI._playBtns = {}     -- in-session buttons (match-canvas coords)
 
 UI.SECTIONS = {
-  { id = "academy",   title = "TUTORIAL ACADEMY",   sub = { "LEARN EVERY CONTROL", "STEP BY STEP" } },
-  { id = "skills",    title = "SKILL GAMES",        sub = { "SCORED CHALLENGES", "BRONZE SILVER GOLD" } },
-  { id = "attacking", title = "ATTACKING PRACTICE", sub = { "COMBOS  RUNS", "FINISHING  CROSSES" } },
-  { id = "defending", title = "DEFENDING PRACTICE", sub = { "JOCKEY  TACKLE", "MARK  KEEPER 1V1" } },
-  { id = "setpiece",  title = "SET-PIECE PRACTICE", sub = { "FREE KICKS  CORNERS", "PENALTIES" } },
-  { id = "free",      title = "FREE TRAINING",      sub = { "OPEN PITCH", "PICK A PRESET" } },
+  { id = "academy",   title = "TUTORIAL ACADEMY",   icon = "training",     sub = "Learn every control step by step with live guidance." },
+  { id = "skills",    title = "SKILL GAMES",        icon = "achievements", sub = "Scored arcade challenges with Bronze, Silver & Gold medals." },
+  { id = "attacking", title = "ATTACKING PRACTICE", icon = "attack",       sub = "Passing combos, overlapping runs, finishing & crosses." },
+  { id = "defending", title = "DEFENDING PRACTICE", icon = "defence",      sub = "Jockeying, standing tackles, marking & 1v1 keeper." },
+  { id = "setpiece",  title = "SET-PIECE PRACTICE", icon = "fixtures",     sub = "Direct free kicks, corners and penalty shootouts." },
+  { id = "free",      title = "FREE TRAINING",      icon = "kickoff",      sub = "Open pitch sandbox with instant tactical presets." },
 }
-UI.level = "active"   -- opposition chosen on practice lists
+UI.level = "active"
 
-local MEDAL_COL = { gold = Th.hex("#F2C230"), silver = Th.hex("#C9D3E0"), bronze = Th.hex("#C98A4B") }
+local MEDAL_COL = { gold = Th.hex("#F5C533"), silver = Th.hex("#CBD5E1"), bronze = Th.hex("#D98A4E") }
 
 local function item(fn) UI.items[#UI.items + 1] = fn; return #UI.items end
 local function focused(i) return UI.sel == i end
 
--- Keyboard on menus: up/down/left/right move focus, enter activates. Returns true if handled.
 function UI.key(k, cols)
   local n = #UI.items
   if n == 0 then return false end
@@ -49,22 +50,22 @@ function UI.key(k, cols)
   return true
 end
 
-local function medalChip(x, y, medal)
-  local c = MEDAL_COL[medal] or C.muted
-  Kit.set(c); Kit.rect(x, y, 9, 9)
-  Kit.set(C.base); Kit.rect(x + 3, y + 3, 3, 3)
-end
-
----------------------------------------------------------------- hub
+---------------------------------------------------------------- hub (HD 1280x720)
 function UI.drawHub(prog, onSection, onBack)
+  Anim.enterScreen("training_hub")
   UI.items, UI.cols = {}, 3
-  Kit.background()
+  HD.background("training", ACCENT, { dark = 0.84, atmosphere = 0.9 })
   local pct = math.floor(Training.overallProgress(prog) * 100 + 0.5)
-  Kit.header("TRAINING GROUND", "TRAINING GROUND", ("PROGRESS %d%%"):format(pct))
-  local m, gap = Th.margin, 8
-  local cw = math.floor((UW - 2 * m - 2 * gap) / 3)
-  local top = Th.headerH + 8
-  local ch = math.floor((Kit.contentBottom() - top - gap - 30) / 2)
+  local top = HD.header("PRACTICE ARENA  ·  ACADEMY & DRILLS", "TRAINING GROUND", {
+    icon = "training", accent = ACCENT, rightPill = ("PROGRESS %d%%"):format(pct),
+  })
+
+  local pad = Th.padX
+  local bottom = HD.contentBottom()
+  local gap = 18
+  local statsBarH = 56
+  local cw = math.floor((HD.W - pad * 2 - 2 * gap) / 3)
+  local ch = math.floor((bottom - top - statsBarH - gap - 16) / 2)
   local s = prog.stats
   local stat = {
     academy = ("%d / %d LESSONS"):format(Training.completedCount(prog), #Training.LESSONS),
@@ -74,123 +75,161 @@ function UI.drawHub(prog, onSection, onBack)
     setpiece = ("%d DRILLS"):format(#Training.DRILLS.setpiece),
     free = ("%d PRESETS"):format(#Training.SCENARIOS),
   }
+
   for i, sec in ipairs(UI.SECTIONS) do
     local col, row = (i - 1) % 3, math.floor((i - 1) / 3)
-    local x, y = m + col * (cw + gap), top + row * (ch + gap)
+    local x, y = pad + col * (cw + gap), top + row * (ch + gap)
     local idx = item(function() onSection(sec.id) end)
-    local f = focused(idx)
-    Kit.panel(x, y, cw, ch, { focus = f, fill = f and C.hover or C.surface })
-    Kit.set(ACCENT); Kit.rect(x, y, 2, ch)
-    Kit.text(Kit.fit(sec.title, cw - 12), x + 8, y + 8, f and C.gold or C.text)
-    Kit.text(Kit.fit(sec.sub[1], cw - 12), x + 8, y + 22, C.text2)
-    Kit.text(Kit.fit(sec.sub[2], cw - 12), x + 8, y + 32, C.text2)
-    Kit.text(Kit.fit(stat[sec.id], cw - 12), x + 8, y + ch - 14, ACCENT)
+    local id = "tr_sec_" .. i
+    local f = focused(idx) or MenuUI.hoverId == id
+
+    HD.panel(x, y, cw, ch, {
+      fill = f and C.cardHover or C.card,
+      border = f and C.gold or C.lineHi,
+      accent = ACCENT,
+      focus = focused(idx),
+      radius = 14,
+      spine = "left",
+    })
+
+    Icons.badge(sec.icon, x + 20, y + 20, 48, ACCENT, { radius = 12, iconSize = 32 })
+    Typo.draw(sec.title, x + 82, y + 24, "h3", f and C.goldHi or C.text, { fit = true, w = cw - 98, bold = true })
+    Typo.wrap(sec.sub, x + 20, y + 80, cw - 40, "bodySm", C.text2, { maxLines = 2 })
+
     if sec.id == "academy" then
-      local bw = cw - 16
-      Kit.set(C.base); Kit.rect(x + 8, y + ch - 24, bw, 4)
-      Kit.set(ACCENT); Kit.rect(x + 8, y + ch - 24, math.floor(bw * Training.completedCount(prog) / #Training.LESSONS), 4)
+      HD.xpBar("tr_acad", x + 20, y + ch - 46, cw - 40, 8, Training.completedCount(prog) / math.max(1, #Training.LESSONS), { color = ACCENT })
     end
-    MenuUI.register("tr_sec_" .. i, x, y, cw, ch, function() UI.sel = idx; onSection(sec.id) end)
+    Typo.draw(stat[sec.id], x + 20, y + ch - 28, "label", ACCENT, { bold = true })
+    MenuUI.register(id, x, y, cw, ch, function() UI.sel = idx; onSection(sec.id) end)
   end
-  -- accuracy strip (real totals from training sessions)
-  local y = top + 2 * ch + gap + 6
+
+  -- Accuracy telemetry strip
+  local sy = bottom - statsBarH
+  HD.panel(pad, sy, HD.W - pad * 2, statsBarH, { fill = C.surfaceGlass, border = C.lineHi, radius = 12, spine = false })
   local passPct = s.passAtt > 0 and math.floor(100 * s.passComp / s.passAtt + 0.5) or 0
   local shotPct = s.shots > 0 and math.floor(100 * s.onTarget / s.shots + 0.5) or 0
-  Kit.text(("PASSING ACCURACY %d%%  (%d/%d)     SHOTS ON TARGET %d%%  (%d/%d)     GOALS %d"):format(
-    passPct, s.passComp, s.passAtt, shotPct, s.onTarget, s.shots, s.goals), m, y, C.text2)
-  Kit.footer({ { "ARROWS", "MOVE" }, { "ENTER", "OPEN" }, { "ESC", "BACK" } }, { "< BACK", onBack })
+  Icons.draw("statistics", pad + 18, sy + 16, 24, { tint = ACCENT })
+  Typo.draw(("PASS ACCURACY  %d%% (%d/%d)     ·     SHOTS ON TARGET  %d%% (%d/%d)     ·     TRAINING GOALS  %d"):format(
+    passPct, s.passComp, s.passAtt, shotPct, s.onTarget, s.shots, s.goals),
+    pad + 54, sy + 19, "label", C.text)
+
+  HD.footer({ { "ARROWS", "MOVE" }, { "ENTER", "OPEN" }, { "ESC", "BACK" } }, { "BACK", onBack })
 end
 
----------------------------------------------------------------- section lists
-local function levelRow(y, onChange)
-  local w = 200
-  local x = UW - Th.margin - w
-  local idx = item(function() onChange(1) end)
-  Kit.stepper("tr_lvl", x, y, w, 14, "OPPOSITION", Training.levelName(UI.level), focused(idx),
-    function() onChange(-1) end, function() onChange(1) end, nil, 70)
-end
-
--- section: id from UI.SECTIONS. actions: { lesson(i), game(id), drill(id, level), free(scenarioId), back() }
+---------------------------------------------------------------- section lists (HD 1280x720)
 function UI.drawList(section, prog, actions)
+  Anim.enterScreen("training_list_" .. tostring(section))
   UI.items = {}
-  Kit.background()
-  local title = "TRAINING"
-  for _, s in ipairs(UI.SECTIONS) do if s.id == section then title = s.title end end
-  Kit.header("TRAINING GROUND", title)
-  local m = Th.margin
-  local top = Th.headerH + 6
-  local bottom = Kit.contentBottom()
+  HD.background("training", ACCENT, { dark = 0.84, atmosphere = 0.85 })
+  local title, icon = "TRAINING", "training"
+  for _, s in ipairs(UI.SECTIONS) do if s.id == section then title, icon = s.title, s.icon end end
+  local top = HD.header("TRAINING GROUND", title, { icon = icon, accent = ACCENT })
+
+  local pad = Th.padX
+  local bottom = HD.contentBottom()
+  local bodyW = HD.W - pad * 2
 
   if section == "academy" then
     UI.cols = 2
-    local cw = math.floor((UW - 2 * m - 8) / 2)
+    local cw = math.floor((bodyW - 18) / 2)
     local rows = math.ceil(#Training.LESSONS / 2)
-    local rh = math.floor((bottom - top) / rows)
+    local rh = math.min(68, math.floor((bottom - top) / math.max(1, rows)))
     for i, l in ipairs(Training.LESSONS) do
       local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
-      local x, y = m + col * (cw + 8), top + row * rh
+      local x, y = pad + col * (cw + 18), top + row * rh
       local done = Training.isCompleted(prog, l.id)
       local idx = item(function() actions.lesson(i) end)
-      Kit.button("tr_l_" .. i, x, y, cw, rh - 3, "", function() UI.sel = idx; actions.lesson(i) end, { focused = focused(idx) })
-      Kit.text(("%2d  %s"):format(i, l.title), x + 6, y + 4, focused(idx) and C.gold or C.text)
-      Kit.text(#l.steps .. " STEPS", x + 6, y + rh - 13, C.muted)
-      if done then Kit.text("DONE", x + cw - 30, y + 4, C.greenHi) end
+      local id = "tr_l_" .. i
+      local f = focused(idx) or MenuUI.hoverId == id
+      HD.panel(x, y, cw, rh - 10, {
+        fill = f and C.cardHover or C.card, border = f and C.gold or (done and C.greenHi or C.line),
+        accent = done and C.greenHi or ACCENT, focus = focused(idx), radius = 10, spine = "left",
+      })
+      Typo.draw(("%02d  %s"):format(i, l.title), x + 18, y + 10, "h3", f and C.goldHi or C.text, { fit = true, w = cw - 110, bold = true })
+      Typo.draw(#l.steps .. " STEPS", x + 18, y + 34, "micro", C.text2)
+      if done then
+        Icons.draw("check", x + cw - 38, y + 16, 22, { tint = C.greenHi })
+      end
+      MenuUI.register(id, x, y, cw, rh - 10, function() UI.sel = idx; actions.lesson(i) end)
     end
   elseif section == "skills" then
     UI.cols = 1
-    local rh = math.floor((bottom - top) / #Training.GAMES)
+    local rh = math.min(82, math.floor((bottom - top) / math.max(1, #Training.GAMES)))
     for i, G in ipairs(Training.GAMES) do
       local y = top + (i - 1) * rh
       local rec = prog.games[G.id]
       local idx = item(function() actions.game(G.id) end)
-      Kit.button("tr_g_" .. i, m, y, UW - 2 * m, rh - 3, "", function() UI.sel = idx; actions.game(G.id) end, { focused = focused(idx) })
-      Kit.text(G.title, m + 8, y + 5, focused(idx) and C.gold or C.text)
-      Kit.text(Kit.fit(G.desc:upper(), UW - 2 * m - 150), m + 8, y + 16, C.text2)
-      local rx = UW - m - 132
-      medalChip(rx, y + 5, rec and rec.medal)
-      Kit.text(rec and ("BEST " .. rec.best) or "NOT PLAYED", rx + 14, y + 6, rec and C.text or C.muted)
-      if rec and rec.bestTime then Kit.text(("BEST TIME %.1fs"):format(rec.bestTime), rx + 14, y + 16, C.text2) end
-      Kit.text(("B%d S%d G%d"):format(G.medals[1], G.medals[2], G.medals[3]), rx + 14, y + (rec and rec.bestTime and 26 or 16), C.muted)
+      local id = "tr_g_" .. i
+      local f = focused(idx) or MenuUI.hoverId == id
+      HD.panel(pad, y, bodyW, rh - 12, {
+        fill = f and C.cardHover or C.card, border = f and C.gold or C.lineHi, accent = ACCENT, focus = focused(idx), radius = 12, spine = "left",
+      })
+      Icons.draw("achievements", pad + 20, y + math.floor((rh - 12 - 28) / 2), 28, { tint = (rec and MEDAL_COL[rec.medal]) or C.muted })
+      Typo.draw(G.title, pad + 62, y + 12, "h3", f and C.goldHi or C.text, { bold = true })
+      Typo.draw(G.desc, pad + 62, y + 36, "bodySm", C.text2, { fit = true, w = bodyW - 360 })
+      local bestTxt = rec and ("BEST " .. rec.best) or "NOT PLAYED"
+      Typo.draw(bestTxt, pad + bodyW - 260, y + 14, "numSm", rec and C.goldHi or C.muted, { align = "right", w = 236, bold = true })
+      Typo.draw(("BRONZE %d · SILVER %d · GOLD %d"):format(G.medals[1], G.medals[2], G.medals[3]),
+        pad + bodyW - 320, y + 38, "micro", C.text2, { align = "right", w = 296 })
+      MenuUI.register(id, pad, y, bodyW, rh - 12, function() UI.sel = idx; actions.game(G.id) end)
     end
   elseif section == "free" then
     UI.cols = 1
-    local rh = math.min(22, math.floor((bottom - top) / #Training.SCENARIOS))
+    local rh = math.min(64, math.floor((bottom - top) / math.max(1, #Training.SCENARIOS)))
     for i, sc in ipairs(Training.SCENARIOS) do
       local y = top + (i - 1) * rh
       local idx = item(function() actions.free(sc.id) end)
-      Kit.button("tr_f_" .. i, m, y, UW - 2 * m, rh - 3, sc.name, function() UI.sel = idx; actions.free(sc.id) end, { focused = focused(idx) })
+      HD.button("tr_f_" .. i, pad, y, bodyW, rh - 10, sc.name, function() UI.sel = idx; actions.free(sc.id) end, {
+        focused = focused(idx), icon = "kickoff", accent = ACCENT,
+      })
     end
   else
     UI.cols = 1
     local list = Training.DRILLS.SECTIONS[section].list
     local hasLevels = list[1] and list[1].levels
     if hasLevels then
-      levelRow(top, function(dir)
+      local idx = item(function()
         local ids = {}
         for _, l in ipairs(Training.LEVELS) do ids[#ids + 1] = l.id end
-        local i = 1
-        for k, id in ipairs(ids) do if id == UI.level then i = k end end
-        UI.level = ids[(i - 1 + dir) % #ids + 1]
+        local cur = 1
+        for k, id in ipairs(ids) do if id == UI.level then cur = k end end
+        UI.level = ids[(cur % #ids) + 1]
       end)
-      Kit.text("AI OPPONENTS", m, top + 4, C.muted)
-      top = top + 18
+      HD.stepper("tr_lvl", pad, top, bodyW, 44, "OPPOSITION LEVEL", Training.levelName(UI.level), focused(idx),
+        function()
+          local ids = {}
+          for _, l in ipairs(Training.LEVELS) do ids[#ids + 1] = l.id end
+          local cur = 1
+          for k, id in ipairs(ids) do if id == UI.level then cur = k end end
+          UI.level = ids[(cur - 2) % #ids + 1]
+        end,
+        function()
+          local ids = {}
+          for _, l in ipairs(Training.LEVELS) do ids[#ids + 1] = l.id end
+          local cur = 1
+          for k, id in ipairs(ids) do if id == UI.level then cur = k end end
+          UI.level = ids[(cur % #ids) + 1]
+        end, nil, { icon = "tactics", labelW = 240, accent = ACCENT })
+      top = top + 56
     end
-    local rh = math.min(26, math.floor((bottom - top) / #list))
+    local rh = math.min(72, math.floor((bottom - top) / math.max(1, #list)))
     for i, d in ipairs(list) do
       local y = top + (i - 1) * rh
       local rec = prog.drills[d.id]
       local idx = item(function() actions.drill(d.id, UI.level) end)
-      Kit.button("tr_d_" .. i, m, y, UW - 2 * m, rh - 3, "", function() UI.sel = idx; actions.drill(d.id, UI.level) end, { focused = focused(idx) })
-      Kit.text(d.title, m + 8, y + 4, focused(idx) and C.gold or C.text)
-      if rh >= 25 then Kit.text(Kit.fit(d.desc:upper(), 270), m + 8, y + 13, C.muted) end
-      Kit.text(rec and ("%d / %d"):format(rec.succ, rec.att) or "-", UW - m - 70, y + 4, rec and C.text2 or C.muted, "right", 60)
-      if hasLevels and not Training.levelAllowed(d, UI.level) then
-        Kit.text(Training.levelName(d.levels[1]), UW - m - 70, y + 13, C.muted, "right", 60)
-      end
+      local id = "tr_d_" .. i
+      local f = focused(idx) or MenuUI.hoverId == id
+      HD.panel(pad, y, bodyW, rh - 10, {
+        fill = f and C.cardHover or C.card, border = f and C.gold or C.lineHi, accent = ACCENT, focus = focused(idx), radius = 12, spine = "left",
+      })
+      Typo.draw(d.title, pad + 20, y + 10, "h3", f and C.goldHi or C.text, { bold = true })
+      Typo.draw(d.desc, pad + 20, y + 34, "bodySm", C.text2, { fit = true, w = bodyW - 220 })
+      Typo.draw(rec and ("%d / %d"):format(rec.succ, rec.att) or "NEW", pad + bodyW - 160, y + 18, "numSm", rec and C.greenHi or C.muted, { align = "right", w = 136, bold = true })
+      MenuUI.register(id, pad, y, bodyW, rh - 10, function() UI.sel = idx; actions.drill(d.id, UI.level) end)
     end
   end
   UI.sel = math.max(1, math.min(UI.sel, #UI.items))
-  Kit.footer({ { "ARROWS", "MOVE" }, { "ENTER", "START" }, { "ESC", "BACK" } }, { "< BACK", actions.back })
+  HD.footer({ { "ARROWS", "MOVE" }, { "ENTER", "START" }, { "ESC", "BACK" } }, { "BACK", actions.back })
 end
 
 ---------------------------------------------------------------- in-session overlay (match canvas)

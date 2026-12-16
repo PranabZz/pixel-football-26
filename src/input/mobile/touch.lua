@@ -150,6 +150,8 @@ function Touch.layout(sw, sh, safe)
   local rx = sx + ssw - pad - rBig - 2 + (d.btnOffsetX or 0)
   local ry = sy + ssh - pad - rBig - 2 + (d.btnOffsetY or 0)
   local em = { 0.06, 0.46, 0.22 }
+  local specY = ry - rowStep - math.floor(r * 0.18) - r - rAux - math.floor(pad * 0.6)
+  local specStep = math.floor(rAux * 2.5)
 
   local btns = {
     { id = "pass",    x = rx - colStep,                   y = ry + math.floor(r * 0.10), r = r,    on = "PASS",    off = "SWITCH",   col = em, arrows = true },
@@ -157,6 +159,10 @@ function Touch.layout(sw, sh, safe)
     { id = "shoot",   x = rx + math.floor(r * 0.08),      y = ry - rowStep - math.floor(r * 0.18), r = r, on = "SHOOT", off = "TACKLE", col = em, arrows = true },
     { id = "through", x = rx - colStep + math.floor(r * 0.16), y = ry - rowStep + math.floor(r * 0.04), r = r, on = "THROUGH", off = "GK RUSH", col = em, arrows = true, offArrows = false },
     { id = "ability", x = rx - colStep - math.floor(r * 1.48), y = ry - math.floor(rowStep * 0.72), r = rAux, on = "POWER", off = "POWER", col = { 0.48, 0.24, 0.78 }, arrows = false },
+    -- specialist powers: their own row ABOVE the action pads (ATK nearest SHOOT), never inside the cluster
+    { id = "spec_attack",   spec = "attack",   x = rx + math.floor(r * 0.08), y = specY, r = rAux, on = "ATK", off = "ATK", col = { 0.86, 0.38, 0.16 }, arrows = false },
+    { id = "spec_midfield", spec = "midfield", x = rx + math.floor(r * 0.08) - specStep, y = specY, r = rAux, on = "MID", off = "MID", col = { 0.20, 0.62, 0.86 }, arrows = false },
+    { id = "spec_defence",  spec = "defence",  x = rx + math.floor(r * 0.08) - specStep * 2, y = specY, r = rAux, on = "DEF", off = "DEF", col = { 0.22, 0.70, 0.42 }, arrows = false },
     { id = "pause",   x = math.floor(sx + ssw * 0.5),     y = math.floor(sy + math.max(22, pad + 12)), r = 18, on = "||", off = "||", col = { 0.14, 0.20, 0.30 }, arrows = false },
   }
 
@@ -169,6 +175,12 @@ function Touch.layout(sw, sh, safe)
   return stickBase, btns
 end
 
+-- POWER (legacy single ability) vs the three specialist buttons: never both on screen.
+local function hiddenBtn(b)
+  if b.spec then return not Touch.specMode end
+  return b.id == "ability" and (Touch.hidePower or Touch.specMode)
+end
+
 function Touch.touchpressed(id, x, y, sw, sh, safe)
   if not Touch.enabled then return false end
   if Touch.stick.id == id then return true end
@@ -176,7 +188,7 @@ function Touch.touchpressed(id, x, y, sw, sh, safe)
   local stickBase, btns = Touch.layout(sw, sh, safe)
   local hitBtn, bestD2 = nil, nil
   for _, b in ipairs(btns) do
-    if b.id == "ability" and Touch.hidePower then goto nextBtn end
+    if hiddenBtn(b) then goto nextBtn end
     local dx, dy = x - b.x, y - b.y
     local d2 = dx * dx + dy * dy
     local lim = (b.r * 1.15) ^ 2
@@ -375,6 +387,10 @@ function Touch.consumeInput(input, match)
     input.ability = unlocked and possession
   end
 
+  for _, role in ipairs({ "attack", "midfield", "defence" }) do
+    if Touch.pressed["spec_" .. role] and match and match.powers then input.specialist = role end
+  end
+
   if Touch.skillTap then
     Touch.skillTap = false
     local dx, dy = SI.direction(Touch.stick.mx, Touch.stick.my)
@@ -476,9 +492,10 @@ function Touch.draw(match)
 
   -- 2. eFootball-style circular pads: emerald-green on-ball (Attack) vs steel-blue off-ball (Defense)!
   local defCol = { 0.10, 0.30, 0.56 }
-  Touch.hidePower = match ~= nil and not match.selectedAbility -- powers: World Cup unlock only
+  Touch.hidePower = match ~= nil and not match.selectedAbility -- legacy ability: World Cup before powers unlock
+  Touch.specMode = match ~= nil and match.powers ~= nil and #match.powers[1] > 0
   for _, b in ipairs(btns) do
-    if b.id == "ability" and Touch.hidePower then goto skipBtn end
+    if hiddenBtn(b) then goto skipBtn end
     local down = (Touch.held[b.id] ~= nil)
     local c = (b.arrows and not onBall) and defCol or b.col
     local ab = match and match.selectedAbility
@@ -486,6 +503,8 @@ function Touch.draw(match)
     local abilityDisabled = b.id == "ability" and match and match.canUseAbility and (not match:canUseAbility()
       or ((ab == "power_kick" or ab == "power_shot") and (match.powerKickPasses or 0) < 5)
       or (needsPoss and not (match.ball and match.ball.owner and match.ball.owner.team == 1 and match.ball.owner.role ~= "GK")))
+    local specSlot = b.spec and match and match:powerSlot(1, b.spec)
+    if b.spec then abilityDisabled = not (specSlot and specSlot.ready) end
 
     local showArrows = b.arrows and (onBall or b.offArrows ~= false)
     -- Soft outer halo ring (signature eFootball look!)
@@ -541,6 +560,20 @@ function Touch.draw(match)
     end
 
     -- Live radial power charge arc on PASS / THROUGH / SHOOT
+    if b.spec and specSlot then
+      if specSlot.ready then   -- READY: pulsing gold halo
+        local k = 0.55 + 0.45 * math.sin((love.timer and love.timer.getTime() or 0) * 7)
+        love.graphics.setColor(1, 0.84, 0.22, 0.85 * k * op)
+        love.graphics.setLineWidth(3)
+        love.graphics.circle("line", b.x, b.y, b.r + 5)
+      elseif specSlot.progress > 0 then   -- charging: ring fills one segment per counted event
+        love.graphics.setColor(b.col[1] + 0.25, b.col[2] + 0.25, b.col[3] + 0.25, 0.95 * op)
+        love.graphics.setLineWidth(3)
+        love.graphics.arc("line", "open", b.x, b.y, b.r + 4, -math.pi * 0.5,
+          -math.pi * 0.5 + specSlot.progress / specSlot.spec.need * math.pi * 2)
+      end
+      love.graphics.setLineWidth(1)
+    end
     local ch = (b.id == "pass" and passPct > 0 and passPct)
       or (b.id == "shoot" and shotPct > 0 and shotPct)
       or (b.id == "through" and throughPct > 0 and throughPct) or 0
@@ -572,7 +605,12 @@ function Touch.draw(match)
 
     -- Multi-line clean label rendering (handles "DASH&\nPRESS" cleanly!)
     local sc = (b.id == "pause") and 2 or ((b.r >= 46 and #lbl <= 7) and 2 or 1)
-    if lbl:find("\n") then
+    if b.id == "pause" then   -- two solid bars (the pixel font has no "|")
+      local bw, bh = math.max(3, math.floor(b.r * 0.22)), math.floor(b.r * 0.9)
+      love.graphics.setColor(1, 1, 1, 0.96 * op)
+      love.graphics.rectangle("fill", b.x - bw - math.floor(bw * 0.6), b.y - math.floor(bh / 2), bw, bh)
+      love.graphics.rectangle("fill", b.x + math.floor(bw * 0.6), b.y - math.floor(bh / 2), bw, bh)
+    elseif lbl:find("\n") then
       local l1, l2 = lbl:match("([^\n]+)\n([^\n]+)")
       Pix.print(l1, b.x - b.r, math.floor(b.y - 9), 1, { 1, 1, 1, 0.96 * op }, "center", b.r * 2, true)
       Pix.print(l2, b.x - b.r, math.floor(b.y + 1), 1, { 1, 1, 1, 0.96 * op }, "center", b.r * 2, true)

@@ -8,6 +8,8 @@ local Match = require("src.gameplay.match.match")
 local Pix   = require("src.ui.pixfont")
 local C     = require("src.ui.pause.common")
 local SI    = require("src.input.skill_input")
+local Icons = require("src.ui.icons")
+local Anim  = require("src.ui.anim")
 
 local PANELS = {
   team      = require("src.ui.pause.team_panel"),
@@ -18,13 +20,13 @@ local PANELS = {
 
 local PM = {}
 PM.NAV = {
-  { id = "resume",    label = "RESUME" },
-  { id = "team",      label = "TEAM" },
-  { id = "formation", label = "FORMATION" },
-  { id = "tactics",   label = "TACTICS" },
-  { id = "subs",      label = "SUBSTITUTES" },
-  { id = "settings",  label = "SETTINGS" },
-  { id = "quit",      label = "QUIT MATCH" },
+  { id = "resume",    label = "RESUME",      icon = "play" },
+  { id = "team",      label = "TEAM",        icon = "squad" },
+  { id = "formation", label = "FORMATION",   icon = "tactics" },
+  { id = "tactics",   label = "TACTICS",     icon = "controls" },
+  { id = "subs",      label = "SUBSTITUTES", icon = "sub" },
+  { id = "settings",  label = "SETTINGS",    icon = "settings" },
+  { id = "quit",      label = "QUIT MATCH",  icon = "back" },
 }
 PM.state = { nav = 1, section = "team", focus = "nav", panel = {}, drag = nil, confirmQuit = false }
 
@@ -122,31 +124,44 @@ function PM.draw(match, tick, ctx)
   local s, col = PM.state, C.col
   if s.forMatch ~= match then PM.open(match) end
   C.reset()
-  C.set(col.base, 0.97); C.rect(0, 0, C.UW, C.UH)
+  -- Dimmed gameplay shines through behind this translucent broadcast plate
+  C.set(col.base, 0.58); C.rect(0, 0, C.UW, C.UH)
   header(match, ctx)
-  -- navigation
-  local nx, ny, nw, nh = 6, 30, 86, 26
+  -- navigation rail with pixel-art icons & animated focus bar
+  local nx, ny, nw, nh = 6, 30, 90, 26
+  local targetY = ny + (s.nav - 1) * (nh + 3)
+  local barY = Anim.damp("pause_nav_y", targetY, 20)
   for i, n in ipairs(PM.NAV) do
     local by = ny + (i - 1) * (nh + 3)
     local active = (s.section == n.id)
     local focus = (s.focus == "nav" and s.nav == i)
-    C.button(nx, by, nw, nh, n.label, function()
+    local kind = (n.id == "resume") and "primary" or ((n.id == "quit") and "danger" or nil)
+    local fill = (kind == "primary" and col.green) or (kind == "danger" and col.red) or (active and col.hover) or col.surface
+    local border = focus and col.gold or (active and col.lineHi or col.line)
+    Pix.box(nx, by, nw, nh, { fill[1], fill[2], fill[3], 0.92 }, border)
+    if n.icon then
+      Icons.draw(n.icon, nx + 6, by + 5, 16, { tint = focus and col.gold or col.text })
+    end
+    local tc = (kind == "primary") and col.ink or (focus and col.gold or col.text)
+    Pix.print(C.fit(n.label, nw - 26), nx + 24, by + 9, 1, tc, "left", nw - 26)
+    C.hit(nx, by, nw, nh, function()
       s.nav = i
       if n.id == "resume" then s.pending = "resume"
       elseif n.id == "quit" then s.confirmQuit, s.section = true, "quit"
       else PM.openSection(match, n.id); s.focus = "nav" end
-    end, { focus = focus, on = active, kind = (n.id == "resume") and "primary" or nil })
+    end)
   end
-  -- content
+  if s.focus == "nav" then
+    C.set(col.gold); C.rect(nx, math.floor(barY) + 3, 2, nh - 6)
+  end
+  -- content glass panel
   local cx, cy, cw, ch = nx + nw + 8, 30, C.UW - nx - nw - 14, C.UH - 36
-  C.set(col.surface); C.rect(cx - 2, cy - 2, cw + 4, ch + 4)
+  C.set(col.surface, 0.92); C.rect(cx - 2, cy - 2, cw + 4, ch + 4)
+  C.set(s.focus == "panel" and col.gold or col.lineHi); C.lg().rectangle("line", cx - 1.5, cy - 1.5, cw + 3, ch + 3)
   local P = PANELS[s.section]
   if P then P.draw(match, s.panel[s.section], cx + 2, cy + 2, cw - 4, ch - 4, ctx)
   elseif s.section == "settings" then settings(match, cx + 6, cy + 6, cw - 12, ctx)
   elseif s.section == "quit" then quitBox(cx + (cw - 220) / 2, cy + 50, 220) end
-  if s.focus == "panel" then
-    C.set(col.gold); C.rect(cx - 2, cy - 2, cw + 4, 1)
-  end
 end
 
 local function take()

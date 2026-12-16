@@ -267,14 +267,23 @@ do
   m.ball.owner, m.ball.lastTouch, m.ball.releaseBy, m.ball.releaseAge = nil, carrier, carrier, 0.1
   m.ball.x, m.ball.y, m.ball.z = 540, Match.H/2, 0
   m:updatePlayer(tackler, 0.1, {})
+  -- a foul is a dead ball first (reaction / referee / replay window, clock frozen), then the set piece
+  local function settleFoul(mm)
+    local clk = mm.clock
+    for _ = 1, 600 do if mm.phase ~= "out_of_play" then break end mm:update(1/60, {}) end
+    return mm.clock == clk
+  end
+  local deadBall = m.phase == "out_of_play" and m.outOfPlay.cause == "foul" and m.outOfPlay.restartKind == "freekick"
+  local frozen = settleFoul(m)
   check("referee: late standing tackle on a recently released player is whistled",
-    m.phase == "setpiece" and m.setpiece.kind == "freekick" and m.stats[2].fouls == 1)
+    deadBall and frozen and m.phase == "setpiece" and m.setpiece.kind == "freekick" and m.stats[2].fouls == 1)
 
   m.phase = "play"
   tackler.x, carrier.x, carrier.dirx = 1060, 1080, 1
   tackler.t = 0.35
   m.ball.x, m.ball.y = 1088, Match.H/2
   local whistled = m:challengeFoul(tackler, carrier, true)
+  settleFoul(m)
   check("referee: dangerous rear tackle stops play, dismisses offender and awards penalty",
     whistled and m.phase == "setpiece" and m.setpiece.kind == "penalty"
     and tackler.dismissed and m:activeCount(2) == 10 and m.ball.x == Match.W - 110)
@@ -283,7 +292,7 @@ do
   local booked, victim = m:get(2, 4), m:get(1, 10)
   m.phase = "play"
   m:whistleFoul(booked, victim, 600, Match.H/2, "late tackle", 2)
-  local firstYellow = booked.yellowCards == 1 and m.phase == "setpiece"
+  local firstYellow = booked.yellowCards == 1 and m.phase == "out_of_play" and m.outOfPlay.cause == "foul"
   m.phase = "play"
   m:whistleFoul(booked, victim, 600, Match.H/2, "reckless challenge", 2)
   check("referee: second yellow dismisses player and records the card events",
@@ -1143,7 +1152,8 @@ do
       for j = i + 1, #btns do
         local b2 = btns[j]
         local d = math.sqrt((b.x - b2.x)^2 + (b.y - b2.y)^2)
-        if d < (b.r + b2.r) * 0.92 then layoutOk = false end
+        local exclusive = (b.id == "ability" and b2.spec) or (b2.id == "ability" and b.spec)  -- never shown together
+        if d < (b.r + b2.r) * 0.92 and not exclusive then layoutOk = false end
       end
     end
     if stick.x - stick.r < sc.safe.x or stick.y + stick.r > sc.safe.y + sc.safe.h then layoutOk = false end
@@ -1371,16 +1381,23 @@ do
   local clkBefore = m.clock
   m:whistleFoul(off, vic, vic.x, vic.y, "reckless rear tackle", 3)
   rp:record(m, 1/60)
-  local started = rp.active and rp.kind == "foul" and rp.zoom > 1.12 and m.phase == "setpiece" and m.setpiece.kind == "penalty"
+  local notYet = not rp.active and m.phase == "out_of_play"   -- reaction beats come before the replay
+  for _ = 1, 600 do
+    if rp.active then break end
+    m:update(1/60, {}); rp:record(m, 1/60)
+  end
+  local started = notYet and rp.active and rp.kind == "foul" and rp.zoom > 1.12
+    and m.phase == "out_of_play" and m.outOfPlay.state == "REPLAY_PLAYING" and m.outOfPlay.restartKind == "penalty"
   local fx, fy, z = rp:cameraTarget(m)
   local camOk = fx ~= nil and fy ~= nil and z > 1.12
   rp:update(0.5)
   local clockHeld = (m.clock == clkBefore)
   rp:skip()
+  m:notifyOutOfPlayReplayEnd()
   -- Must NOT duplicate replay for the same foulSeq!
   rp:record(m, 1/60)
-  check("replay/foul: captures confirmed foul, focuses incident, preserves clock & never duplicates",
-    started and camOk and clockHeld and (not rp.active))
+  check("replay/foul: waits for the reaction window, focuses incident, preserves clock & never duplicates",
+    started and camOk and clockHeld and (not rp.active) and m.phase == "setpiece" and m.setpiece.kind == "penalty")
 
   -- Developer Mobile Controls Preview layout overrides & diagnostics
   Touch.resetDevLayout()
@@ -3242,6 +3259,11 @@ require("tests.training")(check)
 require("tests.match_rules")(check)
 require("tests.skill_moves")(check)
 require("tests.powers")(check)
+require("tests.specialists")(check)
+require("tests.career")(check)
+require("tests.lan")(check)
+require("tests.netplay")(check, Match, Teams)
+require("tests.director")(check, Match, Teams)
 require("tests.curve_balance")(check)
 
 os.exit(fails == 0 and 0 or 1)

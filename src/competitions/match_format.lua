@@ -3,7 +3,7 @@
 -- World Cup groups never get extra time, World Cup knockouts always do, league games can be drawn.
 local F = {}
 
--- o = { kickoff = bool, league = leagueObj|nil, wc = wcObj|nil, halfSecs, drawRule, diffKey, defaultHalf }
+-- o = { kickoff = bool, league = leagueObj|nil, wc = wcObj|nil, career = careerObj|nil, halfSecs, drawRule, diffKey, defaultHalf }
 function F.of(o)
   local f = { halfSecs = o.defaultHalf or 60, drawRule = "et_pens", diffKey = o.diffKey,
     roundName = "WORLD CUP", knockout = not o.kickoff and not o.league, title = "MATCH" }
@@ -14,6 +14,13 @@ function F.of(o)
     f.diffKey = o.wc.difficulty or f.diffKey
     f.roundName = o.wc.currentRoundName and o.wc:currentRoundName() or (f.knockout and "KNOCKOUT" or "GROUP STAGE")
     f.title = "WORLD CUP " .. (f.knockout and "KNOCKOUT" or "GROUP STAGE")
+  elseif o.career then
+    local lg = o.career:userLeague()
+    f.halfSecs = o.career.halfSecs or 120
+    f.drawRule, f.knockout = "draw", false
+    f.diffKey = o.career.difficulty or f.diffKey
+    f.roundName = "MATCHWEEK " .. tostring(lg.week or 1)
+    f.title = (lg.name or "DIVISION") .. " FIXTURE"
   elseif o.league then
     f.halfSecs = o.league.halfSecs or 120
     f.drawRule = "draw"

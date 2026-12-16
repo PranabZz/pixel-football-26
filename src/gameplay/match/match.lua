@@ -243,6 +243,7 @@ local function newPlayer(side, slot, role, team, info)
         slot = slot,
         actorSlot = slot,
         squadSlot = (info and info.squadSlot) or slot,
+        pid = info and info.id, -- stable database player id (specialist assignments)
         role = role,
         name = (info and info.name) or (team.short .. " #" .. slot),
         ovr = info and info.ovr, -- database overall (for HUD/management screens)
@@ -290,8 +291,17 @@ local function newPlayer(side, slot, role, team, info)
     }
 end
 
+-- Human control. Team 1 is human when humans >= 1; team 2 as well when humans == 2 (LAN PvP).
+-- Team 1's controlled player is self.ctrl, team 2's is self.ctrl2.
+function M:isHumanTeam(team) return team <= self.humans end
+function M:ctrlOf(team) if team == 1 then return self.ctrl end return self.ctrl2 end
+function M:setCtrl(team, p) if team == 1 then self.ctrl = p else self.ctrl2 = p end end
+function M:isCtrl(p)
+    return p ~= nil and self.humans > 0 and (p == self.ctrl or (self.humans > 1 and p == self.ctrl2))
+end
+
 function M:diffFor(team)
-    if self.humans > 0 and team == 1 then return M.DIFFICULTIES.normal end
+    if self:isHumanTeam(team) then return M.DIFFICULTIES.normal end
     return M.DIFFICULTIES[self.difficulty or "normal"] or M.DIFFICULTIES.normal
 end
 
@@ -300,7 +310,7 @@ function M:movementTuning(p, human)
     local spMul = ep and ep.playerSpeed or 1
     local acMul = ep and ep.playerAccel or 1
     local tnMul = ep and ep.playerTurn or 1
-    if not (self.humans > 0 and p.team ~= 1 and not human) then
+    if not (self.humans > 0 and not self:isHumanTeam(p.team) and not human) then
         return 1 * spMul, M.BALANCE.acceleration * acMul, M.BALANCE.turnRate * tnMul
     end
     local df = self:diffFor(p.team)
@@ -620,8 +630,9 @@ function M:endPeriod()
     end
 end
 
-function M:update(dt, input)
+function M:update(dt, input, input2)
     input = input or {}
+    input2 = input2 or {}   -- team 2's human input (LAN PvP only, humans == 2)
     self.time = self.time + dt
     for _, p in ipairs(self.players) do p.cardT = math.max(0, (p.cardT or 0) - dt) end
     if self.updateWalkOffs then self:updateWalkOffs(dt) end
@@ -723,10 +734,22 @@ function M:update(dt, input)
         end
         if self.powerKickCinematic > 0 then self.powerKickCinematic = math.max(0, self.powerKickCinematic - dt) end
         self.gkRush = (self.humans > 0 and input.gkRush and not (self.ball.owner and self.ball.owner.team == 1)) or false
+        self.gkRush2 = (self.humans > 1 and input2.gkRush and not (self.ball.owner and self.ball.owner.team == 2)) or false
+        if self.humans > 1 then
+            self:selectControlled(input2, dt, 2)
+            if input2.specialist and self.powers then   -- PvP joiner: host validates through the same path
+                local ok, why = self:usePower(2, input2.specialist)
+                if not ok then self:specNote(2, "fail", why) end
+            end
+        end
         if self.humans > 0 then
             self:selectControlled(input, dt)
             -- Human powerup activation (disabled when powerupsEnabled is false)
             if input.ability then self:activateAbility() end
+            if input.specialist and self.powers then
+                local ok, why = self:usePower(1, input.specialist)
+                if not ok then self:say(why, 1.4) end
+            end
             if self.powerupsEnabled and input.power then
                 if self.ctrl and self.ball.owner == self.ctrl and self:canPowerShot(self.ctrl) then
                     self:triggerPowerShot(self.ctrl)
@@ -740,7 +763,7 @@ function M:update(dt, input)
         if self.phase ~= "play" then return end
         AI.updateContext(self, dt)
         self:computeChasers()
-        for _, p in ipairs(self.players) do self:updatePlayer(p, dt, input) end
+        for _, p in ipairs(self.players) do self:updatePlayer(p, dt, (p.team == 2 and self.humans > 1) and input2 or input) end
         self:separate()
         for _, p in ipairs(self.players) do
           if not p.dismissed then
@@ -769,7 +792,7 @@ function M:update(dt, input)
     elseif ph == "out_of_play" then
         self:updateOutOfPlay(dt)
     elseif ph == "setpiece" then
-        self:updateSetPiece(dt, input)
+        self:updateSetPiece(dt, (self.setpiece and self.setpiece.team == 2 and self.humans > 1) and input2 or input)
     else
         local sp = self.scorerPlayer
         local corner = self.celeCorner

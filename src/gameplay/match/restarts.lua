@@ -48,6 +48,7 @@ function M:resetKickoff(team)
     self.kickTeam, self.phase, self.phaseT, self.setpiece = team, "kickoff", 0.75, nil
     self:queueAudio("kickoff", 0.85)
     if self.humans > 0 then self.ctrl = self:get(1, 10) end
+    if self.humans > 1 then self.ctrl2 = self:get(2, 10) end
     self:say("KICK OFF", 1.3)
 end
 
@@ -72,7 +73,7 @@ function M:startKickoffRestart(team)
         aimX = kicker.dirx,
         aimY = kicker.diry,
     }
-    if self.humans > 0 and team == 1 then self.ctrl = kicker end
+    if self:isHumanTeam(team) then self:setCtrl(team, kicker) end
 end
 
 ---------------------------------------------------------------- out-of-play reaction & broadcast pacing state machine
@@ -97,7 +98,7 @@ function M:beginOutOfPlay(restartKind, restartTeam, sx, sy, opts)
     local isMiss = opts.isCloseMiss or opts.cause == "close_miss" or opts.cause == "shot_wide"
         or opts.cause == "over_bar" or opts.cause == "post_out"
     local recentCC = self.lastCloseChance and ((self.time - (self.lastCloseChance.t or -99)) <= 1.6)
-    local wantsReplay = (opts.isCloseMiss or recentCC) and true or false
+    local wantsReplay = (opts.wantsReplay or opts.isCloseMiss or recentCC) and true or false
 
     self.phase = "out_of_play"
     self.outOfPlayState = "OUT_OF_PLAY_DETECTED"
@@ -114,8 +115,10 @@ function M:beginOutOfPlay(restartKind, restartTeam, sx, sy, opts)
         cause = opts.cause or restartKind,
         customLabel = opts.customLabel,
         actor = opts.actor or b.lastTouch,
+        victim = opts.victim,
+        severity = opts.severity,
         timer = 0,
-        minDuration = wantsReplay and 2.25 or 2.05, -- strictly >= 2.0s broadcast reaction window!
+        minDuration = opts.minDuration or (wantsReplay and 2.25 or 2.05), -- >= 2.0s for balls out; fouls use Pacing
         wantsReplay = wantsReplay,
         replayHandled = false,
         replayWaitT = 0,
@@ -125,7 +128,16 @@ function M:beginOutOfPlay(restartKind, restartTeam, sx, sy, opts)
         self:queueAudio("miss", 0.74, b)
     end
     -- Pick nearest throw-in / corner approach player for natural movement during the reaction window
-    if restartKind == "throw" or restartKind == "corner" then
+    if opts.cause == "foul" and opts.victim then
+        local v, ap = opts.victim, {}
+        for _, p in ipairs(self.players) do
+            if p.team == v.team and p ~= v and p.role ~= "GK" and not p.dismissed and dist(p, v) < 170 then
+                ap[#ap + 1] = p
+            end
+        end
+        table.sort(ap, function(a, c) return dist(a, v) < dist(c, v) end)
+        self.outOfPlay.appeal = { ap[1], ap[2] }
+    elseif restartKind == "throw" or restartKind == "corner" then
         local best, bestD = nil, 1e9
         for _, p in ipairs(self.players) do
             if p.team == restartTeam and p.role ~= "GK" and not p.dismissed then
@@ -176,6 +188,32 @@ local function movePlayerToward(p, tx, ty, spd, dt)
     end
 end
 
+-- Foul reactions: victim stays down, offender stops and faces him, the nearest two team-mates of the
+-- victim walk over to appeal, everyone else slows to a stop. Positions only; no ball, no AI.
+local function settle(p, dt)
+    local k = math.max(0, 1 - 6 * dt)
+    p.vx, p.vy = p.vx * k, p.vy * k
+    p.x = clamp(p.x + p.vx * dt, 14, W - 14)
+    p.y = clamp(p.y + p.vy * dt, 14, H - 14)
+end
+local function foulReaction(oop, p, dt)
+    local vic, off = oop.victim, oop.actor
+    if p == vic then
+        settle(p, dt); p.state = "stun"
+    elseif p == off then
+        settle(p, dt); p.state = "idle"
+        if vic then p.dirx, p.diry = norm(vic.x - p.x, vic.y - p.y) end
+    elseif vic and off and not off.dismissed and p.team == vic.team and p.role ~= "GK" and oop.appeal
+        and (p == oop.appeal[1] or p == oop.appeal[2]) then
+        local side = (p == oop.appeal[1]) and 1 or -1
+        movePlayerToward(p, off.x + side * 18, off.y + side * 10, 70, dt)
+        if p.state == "idle" then p.dirx, p.diry = norm(off.x - p.x, off.y - p.y) end
+    else
+        settle(p, dt)
+        if math.abs(p.vx) + math.abs(p.vy) < 20 then p.state = "idle" end
+    end
+end
+
 function M:updateOutOfPlay(dt)
     local oop = self.outOfPlay
     if not oop then
@@ -215,7 +253,9 @@ function M:updateOutOfPlay(dt)
     for _, p in ipairs(self.players) do
         if not p.dismissed then
             p.anim, p.t = p.anim + dt, p.t + dt
-            if isMiss and p == oop.actor then
+            if oop.cause == "foul" then
+                foulReaction(oop, p, dt)
+            elseif isMiss and p == oop.actor then
                 -- Shooter slows down & shows clear disappointment
                 p.vx, p.vy = p.vx * math.max(0, 1 - 6 * dt), p.vy * math.max(0, 1 - 6 * dt)
                 p.x = clamp(p.x + p.vx * dt, 14, W - 14)

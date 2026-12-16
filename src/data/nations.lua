@@ -173,6 +173,9 @@ for i, d in ipairs(RAW) do
 end
 
 function Nations.all() return Nations.list end
+
+-- Fictional 16-name squad identity from a regional name pool (also used for Club Career clubs).
+Nations.buildIdentity = buildIdentity
 function Nations.byId(id) return Nations.byIdMap[id] end
 
 function Nations.byContinent(cont)

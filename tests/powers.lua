@@ -39,12 +39,13 @@ return function(check)
 
   -- 3. Unlocks: Power Shot level 5 unlocks Meteor Strike exactly once; stat milestones count.
   local u = P.newProfile()
+  u.powers.power_shot.level = 3
+  local curves = P.checkUnlocks(u)
   u.powers.power_shot.level = 5
   local first, again = P.checkUnlocks(u), P.checkUnlocks(u)
-  u.stats.wins = 5
-  local wins = P.checkUnlocks(u)
-  check("powers/unlocks: milestones unlock once (meteor at PS lv5, freeze field at 5 wins)",
-    #first == 1 and first[1] == "meteor_strike" and #again == 0 and wins[1] == "freeze_field")
+  local starters = u.powers.thunder_pass.unlocked and u.powers.freeze_field.unlocked
+  check("powers/unlocks: milestones unlock once (phantom curve at PS lv3, meteor at lv5), one starter per role",
+    #curves == 1 and curves[1] == "phantom_curve" and #first == 1 and first[1] == "meteor_strike" and #again == 0 and starters)
 
   -- 4. Loadouts: 1..3 distinct, unlocked, implemented.
   local L = P.newProfile()
@@ -63,11 +64,11 @@ return function(check)
   local sum = { key = "wc-1-7", goalsFor = 3, goalsAgainst = 1, trailed = true,
     stats = { passesCompleted = 30, saves = 2, tackles = 4 },
     powerEvents = { { id = "power_shot", result = "activated" }, { id = "power_shot", result = "goal" } } }
-  local rep1 = P.recordWorldCupMatch(R, sum)
-  local rep2 = P.recordWorldCupMatch(R, sum)
+  local rep1 = P.recordMatch(R, sum)
+  local rep2 = P.recordMatch(R, sum)
   local spam = { key = "wc-2", goalsFor = 0, goalsAgainst = 0, powerEvents = {} }
   for i = 1, 40 do spam.powerEvents[i] = { id = "power_shot", result = i % 2 == 0 and "goal" or "activated" } end
-  local rep3 = P.recordWorldCupMatch(R, spam)
+  local rep3 = P.recordMatch(R, spam)
   check("powers/record: once per fixture, stats + comeback counted, XP only from outcomes, capped per match",
     rep1.counted and not rep2.counted and R.stats.matches == 2 and R.stats.comebackWins == 1
     and R.stats.matches3Goals == 1 and rep1.powerXp.power_shot == C.BY_ID.power_shot.xp.goal
@@ -99,7 +100,7 @@ return function(check)
   local function chance(level, team, dist)
     team = team or 1
     local m = Match.new(Teams[1], Teams[2], { humans = 1, half = 600,
-      powers = { { { id = "power_shot", level = level } }, { { id = "power_shot", level = level } } } })
+      powers = { { { role = "attack", id = "power_shot", level = level } }, { { role = "attack", id = "power_shot", level = level } } } })
     m.phase = "play"
     local gx = m:oppGoalX(team)
     local dir = (gx > Match.W / 2) and 1 or -1
@@ -112,26 +113,29 @@ return function(check)
     p.x, p.y = gx - dir * (dist or 300), Match.H / 2 + 40
     m.ball.owner, m.ball.x, m.ball.y, m.ball.z = p, p.x, p.y, 0
     if team == 1 then m.ctrl = p end
-    m.powerBuild[team] = 5
+    local s = m:powerSlot(team, "attack")
+    s.player, s.ready, s.progress = p.pid, true, 2   -- the carrier IS the attack specialist, charge earned
     return m, p
   end
 
   -- 7. One activation path: same checks for both teams; uses, cooldown, build-up enforced.
   local m = chance(5)
-  m.powerBuild[1] = 2
-  local needBuild = m:powerBlocked(1, "power_shot"):find("BUILD") ~= nil
-  m.powerBuild[1] = 5
+  m:powerSlot(1, "attack").ready = false
+  local needBuild = m:powerBlocked(1, "power_shot"):find("SHOTS") ~= nil
+  m:powerSlot(1, "attack").ready = true
   local ok1 = m:usePower(1, "power_shot")
   local slot = m:powerSlot(1, "power_shot")
   local usedOnce, cooling = slot.uses == 1, slot.cooldown > 0
-  local onCooldown = (m:powerBlocked(1, "power_shot") or ""):find("ACTIVE") or (m:powerBlocked(1, "power_shot") or ""):find("COOLDOWN")
+  local consumed = not slot.ready and slot.progress == 0
+  slot.ready = true    -- even with a fresh charge, the cooldown / live effect still blocks
+  local onCooldown = consumed and ((m:powerBlocked(1, "power_shot") or ""):find("ACTIVE") or (m:powerBlocked(1, "power_shot") or ""):find("COOLDOWN"))
   local logged = m.powerLog[1] and m.powerLog[1].result == "activated"
   local m2 = chance(5, 2)
   local aiSame = m2:usePower(2, "power_shot") and m2:powerSlot(2, "power_shot").uses == 1
   local notEquipped = chance(5):powerBlocked(1, "ice_wall") == "NOT EQUIPPED"
-  slot.uses, slot.cooldown, m.powerLive = 2, 0, nil
+  slot.uses, slot.cooldown, m.powerLive, slot.ready = 2, 0, nil, true
   local noUses = m:powerBlocked(1, "power_shot") == "NO USES LEFT"
-  check("powers/runtime: build-up, cooldown, uses and equip checks shared by human and AI teams",
+  check("powers/runtime: readiness, cooldown, uses and equip checks shared by human and AI teams",
     needBuild and ok1 and usedOnce and cooling and onCooldown and logged and aiSame and notEquipped and noUses,
     ("build %s use %s cd %s log %s ai %s eq %s uses %s"):format(tostring(needBuild), tostring(ok1), tostring(onCooldown),
       tostring(logged), tostring(aiSame), tostring(notEquipped), tostring(noUses)))
@@ -168,17 +172,33 @@ return function(check)
   q.x = far:oppGoalX(2) == 0 and 520 or (Match.W - 520)
   far.ball.x = q.x
   local hold = AI.choosePower(far, 2, "world_class", "strikers", noMistake)
-  local blocked = chance(6, 2); blocked.powerBuild[2] = 0
+  local blocked = chance(6, 2); blocked:powerSlot(2, "attack").ready = false
   local holdBlocked = AI.choosePower(blocked, 2, "world_class", "strikers", noMistake)
   local lvOk = true
   for key, range in pairs(C.AI_LEVELS) do
     for seed = 1, 20 do
-      local lo, persona = P.aiLoadout("park_bus", key, seed)
+      local lo, persona = P.aiLoadout({ tactic = "park_bus", squad = Teams[5].squad }, key, seed)
       if lo[1].level < range[1] or lo[1].level > range[2] or persona ~= "guardians" then lvOk = false end
     end
   end
-  local same = P.aiLoadout("counter", "pro", 9)[1].level == P.aiLoadout("counter", "pro", 9)[1].level
-  local norm = P.aiLoadout("counter", "world_class", 3, true)[1].level == C.NORMALISED_LEVEL
+  local ct = { tactic = "counter", squad = Teams[5].squad }
+  local same = P.aiLoadout(ct, "pro", 9)[1].level == P.aiLoadout(ct, "pro", 9)[1].level
+  local norm = P.aiLoadout(ct, "world_class", 3, true)[1].level == C.NORMALISED_LEVEL
   check("powers/ai: shoots clear chances, holds far/blocked ones, levels per difficulty, deterministic, normalised",
     pick == "power_shot" and hold == nil and holdBlocked == nil and lvOk and same and norm)
+
+  -- 10. World Cup HUB record: counts the user's played games from both sides of the fixture.
+  local WCm = require("src.competitions.worldcup")
+  local Nations = require("src.data.nations").all()
+  local wc = WCm.new(Nations, Nations[3], { size = 32, halfSecs = 120, difficulty = "normal" })
+  local played = 0
+  for _, f in ipairs(wc.groups[wc:userGroupIdx()].matches) do
+    if f.homeId == wc.userId or f.awayId == wc.userId then
+      played = played + 1
+      f.played, f.hg, f.ag = true, (f.homeId == wc.userId) and 2 or 1, (f.homeId == wc.userId) and 1 or 2
+    end
+  end
+  local rec = wc:userRecord()
+  check("worldcup/hub: user record W-D-L and goals from home and away fixtures",
+    rec.p == played and rec.w == played and rec.gf == 2 * played and rec.ga == played)
 end

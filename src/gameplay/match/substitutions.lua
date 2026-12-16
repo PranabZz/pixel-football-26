@@ -48,6 +48,7 @@ function M:makeSubstitution(team, outSlot, benchIndex, force)
     table.remove(self.bench[team], benchIndex)
     self.substitutionsUsed[team] = self.substitutionsUsed[team] + 1
     if self.ctrl == outgoing then self.ctrl = incoming end
+    if self.ctrl2 == outgoing then self.ctrl2 = incoming end
     if self.ball.owner == outgoing then self.ball.owner = incoming end
     if self.ball.passTarget == outgoing then self.ball.passTarget = incoming end
     if self.ball.passFrom == outgoing then self.ball.passFrom = incoming end
@@ -106,7 +107,7 @@ function M:updateSubstitutions()
         end
         if not self._subWin and not self.noAISubs then
             for team = 1, 2 do
-                if team == 2 or self.humans == 0 then
+                if not self:isHumanTeam(team) then
                     local plan = SubsAI.plan(self, team)
                     if plan then self:makeSubstitution(team, plan.outSlot, plan.benchIndex) end
                 end
